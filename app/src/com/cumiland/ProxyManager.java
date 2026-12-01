@@ -59,6 +59,7 @@ public class ProxyManager {
     private volatile List<Proxy> working = new ArrayList<>();
     private volatile Proxy active;
     private volatile boolean testing;
+    private volatile boolean vpnActive;
     private volatile String status = "noch nicht geladen";
     private long fetchedAt;
 
@@ -79,6 +80,7 @@ public class ProxyManager {
     }
 
     public void setProtector(Protector p) { protector = p; }
+    public void setVpnActive(boolean v) { vpnActive = v; }
 
     // ---------- oeffentliche API ----------
 
@@ -92,8 +94,12 @@ public class ProxyManager {
 
     public List<Proxy> getWorking() { return new ArrayList<>(working); }
 
-    /** Cache auffrischen falls noetig; nicht blockierend. */
+    /** Cache auffrischen falls noetig; nicht blockierend.
+        Bei aktivem VPN wird NICHT gefetcht/getestet - App-Sockets
+        laufen sonst durch den eigenen Tunnel (Proxy-Tests waeren
+        unsinning und die Listen-Fetches selbst brauchen den Proxy). */
     public void ensureLoaded() {
+        if (vpnActive) return;
         if (working.isEmpty() || System.currentTimeMillis() - fetchedAt > CACHE_TTL_MS) {
             refreshAsync();
         } else if (active == null && !working.isEmpty()) {
@@ -103,6 +109,10 @@ public class ProxyManager {
 
     public void refreshAsync() {
         if (testing) return;
+        if (vpnActive) {
+            status = "VPN aktiv - Proxy-Cache wird genutzt";
+            return;
+        }
         testing = true;
         status = "lade Proxy-Listen ...";
         new Thread(() -> {
@@ -149,13 +159,19 @@ public class ProxyManager {
         // geonode
         out.addAll(fetchGeonode("http"));
         out.addAll(fetchGeonode("socks5"));
+        // TheSpeedX GitHub-Listen (groß, oft aktuell)
+        out.addAll(fetchPlainList("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/socks5.txt", "socks5"));
+        out.addAll(fetchPlainList("https://raw.githubusercontent.com/TheSpeedX/PROXY-List/master/http.txt", "http"));
+        // proxy-list.download API (ip:port Zeilen)
+        out.addAll(fetchPlainList("https://www.proxy-list.download/api/v1/get?type=socks5", "socks5"));
+        out.addAll(fetchPlainList("https://www.proxy-list.download/api/v1/get?type=http", "http"));
         // Deduplizieren
         java.util.LinkedHashMap<String, Proxy> map = new java.util.LinkedHashMap<>();
         for (Proxy p : out) map.putIfAbsent(p.key(), p);
         List<Proxy> list = new ArrayList<>(map.values());
         Collections.shuffle(list, new Random());
         // Nur eine Stichprobe testen - die Listen sind riesig
-        if (list.size() > 120) list = list.subList(0, 120);
+        if (list.size() > 500) list = list.subList(0, 500);
         return list;
     }
 
@@ -215,6 +231,28 @@ public class ProxyManager {
         return out;
     }
 
+    /** Plain-Text-Listen im Format "ip:port" (optional mit Protokoll-Praefix). */
+    private List<Proxy> fetchPlainList(String url, String type) {
+        List<Proxy> out = new ArrayList<>();
+        try {
+            String body = httpGet(url, 15000);
+            for (String line : body.split("\\R")) {
+                line = line.trim();
+                java.util.regex.Matcher m = java.util.regex.Pattern
+                        .compile("^(?:https?|socks[45])?://?([0-9]{1,3}(?:\\.[0-9]{1,3}){3}):(\\d{2,5})")
+                        .matcher(line);
+                if (m.find()) {
+                    Proxy p = new Proxy();
+                    p.type = type;
+                    p.host = m.group(1);
+                    p.port = Integer.parseInt(m.group(2));
+                    out.add(p);
+                }
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
     private String httpGet(String url, int timeoutMs) throws Exception {
         URL u = new URL(url);
         java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
@@ -253,8 +291,8 @@ public class ProxyManager {
             } catch (Exception ignored) {}
         }
         ok.sort(Comparator.comparingLong(p -> p.ms));
-        // nur die besten 25 behalten
-        if (ok.size() > 25) ok = new ArrayList<>(ok.subList(0, 25));
+        // nur die besten 40 behalten - Rotation braucht Reserve
+        if (ok.size() > 40) ok = new ArrayList<>(ok.subList(0, 40));
         return ok;
     }
 

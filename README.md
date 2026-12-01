@@ -69,13 +69,25 @@ pro Verbindung werden bis zu 4 Proxies aus der aktiven Liste versucht
 
 ## Bekannte Grenzen
 
+- **Free-Proxies sind unzuverlaessig**: gemessen ~1-3% der Kandidaten sind
+  live, und sie churnen staendig (Test auf Bravia: 3 "funktionierende"
+  Proxies waren Minuten spaeter alle tot - von extern verifiziert).
+  Die App testet ~500 Kandidaten, behaelt die 40 schnellsten und rotiert
+  bei Fehlern/manuell/10min. Erwartung: Proxy-Modus ist Glueckssache,
+  kein Ersatz fuer einen echten VPN-Tunnel.
+- **Geräte-Falle ( Sony Bravia / Android 12 )**: `VpnService.protect()`
+  liefert dort `false` → Upstream-Sockets liefen in den eigenen Tunnel
+  (Endlosschleife). Fix: `Network.bindSocket()` auf das vor dem
+  `establish()` gemerkte aktive Netz (WLAN). Auf anderen Geraeten ggf.
+  pruefen - `openVia()` loggt protect()-Fehlschlaege nach logcat.
+- **Thread-Limit**: Relay nutzt begrenzten Pool (32 Conns, 512KB Stack) -
+  unbounded thread-per-conn crashte mit `pthread_create EAGAIN`.
 - **UDP/QUIC**: Free-SOCKS5-Proxies unterstuetzen meist keinen UDP-ASSOCIATE;
-  hev versucht es, scheitert, Browser fallen auf TCP/443 zurueck. Funktioniert,
-  aber ggf. langsamere Video-Starts.
-- **Free-Proxies sind unzuverlaessig**: ständige Churn. Die App testet und
-  rotiert automatisch; "Neu laden" holt frische Listen.
-- **IPS**: keine - der gesamte WebView-Traffic laeuft durch den Proxy.
-  Verbindungen zum Proxy selbst sind `protect()`ed (direkt).
+  hev versucht es, scheitert, Browser fallen auf TCP/443 zurueck.
+- **Private DNS**: Androids OpportTunistic-DoT versucht `198.18.0.2:853`
+  (mapdns-Addr) und schlägt fehl - harmlos, Fallback auf :53 funktioniert.
+- **Fetch-Waehrend-VPN**: Proxy-Listen/-Tests laufen nur bei VPN aus -
+  App-Sockets waeren sonst durch den eigenen Tunnel gefaehrdet.
 - minSdk 26, targetSdk 34. `addAllowedApplication` nur API 29+; darunter
   wird alles getunnelt (Fallback).
 

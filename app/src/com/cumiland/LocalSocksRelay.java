@@ -7,7 +7,9 @@ import java.net.InetAddress;
 import java.net.InetSocketAddress;
 import java.net.ServerSocket;
 import java.net.Socket;
-import java.util.List;
+import java.util.concurrent.ArrayBlockingQueue;
+import java.util.concurrent.ThreadPoolExecutor;
+import java.util.concurrent.TimeUnit;
 
 /**
  * Lokaler SOCKS5-Server auf 127.0.0.1, an den hev-socks5-tunnel (TUN)
@@ -15,6 +17,9 @@ import java.util.List;
  * Remote-Proxy (socks5 oder http) gekettet - der Upstream-Socket
  * wird vorher per VpnService.protect() aus dem Tunnel genommen,
  * sonst wuerde die Proxy-Verbindung selbst in den Tunnel laufen.
+ *
+ * Threading: begrenzter Pool (TVs haben wenig Address-Space -
+ * unbounded thread-per-conn crashte mit pthread_create EAGAIN).
  */
 public class LocalSocksRelay {
 
@@ -23,14 +28,30 @@ public class LocalSocksRelay {
         Socket connect(String host, int port) throws IOException;
     }
 
+    private static final int MAX_CONNS = 32;
+    private static final int MAX_QUEUE = 512;
+    private static final int STACK_BYTES = 512 * 1024;
+
     private ServerSocket server;
     private volatile boolean running;
     private Thread acceptThread;
+    private ThreadPoolExecutor pool;
+    private volatile UpstreamConnector connector;
+
+    public void setConnector(UpstreamConnector c) { connector = c; }
 
     public int start() throws IOException {
         server = new ServerSocket(0, 50, InetAddress.getByName("127.0.0.1"));
         server.setReuseAddress(true);
         running = true;
+        pool = new ThreadPoolExecutor(4, MAX_CONNS, 60, TimeUnit.SECONDS,
+                new ArrayBlockingQueue<Runnable>(MAX_QUEUE),
+                new ThreadPoolExecutor.DiscardPolicy());
+        pool.setThreadFactory(r -> {
+            Thread t = new Thread(null, r, "socks-conn", STACK_BYTES);
+            t.setDaemon(true);
+            return t;
+        });
         acceptThread = new Thread(this::acceptLoop, "socks-relay");
         acceptThread.setDaemon(true);
         acceptThread.start();
@@ -40,6 +61,7 @@ public class LocalSocksRelay {
     public void stop() {
         running = false;
         try { if (server != null) server.close(); } catch (IOException ignored) {}
+        if (pool != null) pool.shutdownNow();
     }
 
     public int getPort() {
@@ -50,27 +72,29 @@ public class LocalSocksRelay {
         while (running) {
             try {
                 Socket client = server.accept();
-                Thread t = new Thread(() -> handle(client), "socks-conn");
-                t.setDaemon(true);
-                t.start();
+                client.setTcpNoDelay(true);
+                pool.execute(() -> handle(client));
             } catch (IOException e) {
                 if (running) {
                     try { Thread.sleep(200); } catch (InterruptedException ignored) {}
                 }
+            } catch (Throwable t) {
+                // pthread_create/StackOverflow etc. duerfen den Prozess nicht toten
+                try { Thread.sleep(500); } catch (InterruptedException ignored) {}
             }
         }
     }
 
     private void handle(Socket client) {
+        Socket upstream = null;
         try {
-            client.setTcpNoDelay(true);
             InputStream in = client.getInputStream();
             OutputStream out = client.getOutputStream();
 
             // SOCKS5 greeting
             int ver = in.read();
             int nmethods = in.read();
-            if (ver != 5 || nmethods < 1) { client.close(); return; }
+            if (ver != 5 || nmethods < 1) { closeQuiet(client); return; }
             byte[] methods = new byte[nmethods];
             readFully(in, methods);
             out.write(new byte[]{5, 0}); // no-auth
@@ -79,7 +103,7 @@ public class LocalSocksRelay {
             // Request: VER CMD RSV ATYP DST.ADDR DST.PORT
             int[] head = new int[4];
             for (int i = 0; i < 4; i++) head[i] = in.read();
-            if (head[0] != 5) { client.close(); return; }
+            if (head[0] != 5) { closeQuiet(client); return; }
             int cmd = head[1];
             int atyp = head[3];
 
@@ -90,40 +114,36 @@ public class LocalSocksRelay {
                 host = (b[0] & 0xFF) + "." + (b[1] & 0xFF) + "." + (b[2] & 0xFF) + "." + (b[3] & 0xFF);
             } else if (atyp == 3) {
                 int len = in.read();
+                if (len <= 0 || len > 255) { closeQuiet(client); return; }
                 byte[] hb = new byte[len];
                 readFully(in, hb);
                 host = new String(hb, "US-ASCII");
-            } else if (atyp == 4) {
-                int[] b = new int[16];
-                for (int i = 0; i < 16; i++) b[i] = in.read();
-                host = null; // IPv6-Literal - als Domain durchreichen unmöglich; rare
             } else {
-                client.close();
-                return;
+                host = null; // IPv6/andere ATYP nicht unterstuetzt
             }
             int[] pb = new int[2];
             pb[0] = in.read(); pb[1] = in.read();
-            int port = (pb[0] << 8) | pb[1];
+            int port = pb[0] >= 0 && pb[1] >= 0 ? ((pb[0] << 8) | pb[1]) : -1;
 
-            if (cmd != 1 || host == null) {
+            if (cmd != 1 || host == null || port < 0) {
                 // Nur CONNECT unterstuetzt
                 out.write(new byte[]{5, 7, 0, 1, 0, 0, 0, 0, 0, 0});
                 out.flush();
-                client.close();
+                closeQuiet(client);
                 return;
             }
 
             UpstreamConnector c = connector;
-            Socket upstream;
             try {
                 upstream = (c != null) ? c.connect(host, port) : null;
-            } catch (IOException e) {
+            } catch (Throwable t) {
+                android.util.Log.w("Cumiland", "relay connect failed " + host + ":" + port + " - " + t);
                 upstream = null;
             }
             if (upstream == null) {
                 out.write(new byte[]{5, 5, 0, 1, 0, 0, 0, 0, 0, 0}); // connection refused
                 out.flush();
-                client.close();
+                closeQuiet(client);
                 return;
             }
 
@@ -131,29 +151,18 @@ public class LocalSocksRelay {
             out.write(new byte[]{5, 0, 0, 1, 0, 0, 0, 0, 0, 0});
             out.flush();
 
-            pipe(client, upstream);
-        } catch (Exception e) {
-            try { client.close(); } catch (IOException ignored) {}
+            // Rueckrichtung in eigenem Thread, dieser Thread macht client->upstream
+            Socket up = upstream;
+            Thread rev = new Thread(null, () -> copy(up, client), "pipe-rev", STACK_BYTES);
+            rev.setDaemon(true);
+            try { rev.start(); } catch (Throwable t) { closeQuiet(client); closeQuiet(up); return; }
+            copy(client, up);
+        } catch (Throwable t) {
+            // alles andere: still schliessen, nie den Prozess toten
+        } finally {
+            closeQuiet(client);
+            if (upstream != null) closeQuiet(upstream);
         }
-    }
-
-    /** Setzt die Chaining-Implementierung (vom VPN-Service injiziert). */
-    public void setConnector(UpstreamConnector c) { connector = c; }
-    private volatile UpstreamConnector connector;
-
-    private void pipe(Socket a, Socket b) {
-        Thread t1 = new Thread(() -> copy(a, b), "pipe-a");
-        Thread t2 = new Thread(() -> copy(b, a), "pipe-b");
-        t1.setDaemon(true);
-        t2.setDaemon(true);
-        t1.start();
-        t2.start();
-        try {
-            t1.join();
-            t2.join(5000);
-        } catch (InterruptedException ignored) {}
-        closeQuiet(a);
-        closeQuiet(b);
     }
 
     private void copy(Socket from, Socket to) {

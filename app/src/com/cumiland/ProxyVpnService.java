@@ -5,6 +5,8 @@ import android.app.NotificationChannel;
 import android.app.NotificationManager;
 import android.app.PendingIntent;
 import android.content.Intent;
+import android.net.ConnectivityManager;
+import android.net.Network;
 import android.net.VpnService;
 import android.os.Build;
 import android.os.Handler;
@@ -41,6 +43,7 @@ public class ProxyVpnService extends VpnService implements LocalSocksRelay.Upstr
 
     private ParcelFileDescriptor tunFd;
     private LocalSocksRelay relay;
+    private Network underlyingNet;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Runnable rotateTask;
 
@@ -70,6 +73,14 @@ public class ProxyVpnService extends VpnService implements LocalSocksRelay.Upstr
             // Trotzdem starten - Relay gibt Fehler zurueck bis Proxies da sind
         }
 
+        // Ab jetzt laufen App-Sockets durch den Tunnel - keine Fetches/Tests mehr
+        pm.setVpnActive(true);
+        // Unterliegendes Netz (WLAN) merken - Upstream-Sockets werden per
+        // bindSocket darauf gebunden, da protect() auf diesem Geraet false liefert
+        try {
+            ConnectivityManager cm = getSystemService(ConnectivityManager.class);
+            underlyingNet = cm.getActiveNetwork();
+        } catch (Exception ignored) {}
         try {
             relay = new LocalSocksRelay();
             relay.setConnector(this);
@@ -122,6 +133,7 @@ public class ProxyVpnService extends VpnService implements LocalSocksRelay.Upstr
             try {
                 return openVia(p, host, port);
             } catch (IOException e) {
+                android.util.Log.w("Cumiland", "proxy fail " + p.label() + " -> " + host + ":" + port + " : " + e.getMessage());
                 last = e;
             }
         }
@@ -133,7 +145,18 @@ public class ProxyVpnService extends VpnService implements LocalSocksRelay.Upstr
 
     private Socket openVia(ProxyManager.Proxy p, String host, int port) throws IOException {
         Socket s = new Socket();
-        protect(s);
+        boolean bypassed = false;
+        try {
+            if (underlyingNet != null) {
+                underlyingNet.bindSocket(s);
+                bypassed = true;
+            }
+        } catch (Exception e) {
+            android.util.Log.w("Cumiland", "bindSocket failed, fallback protect(): " + e.getMessage());
+        }
+        if (!bypassed && !protect(s)) {
+            android.util.Log.w("Cumiland", "protect() returned false for " + p.label());
+        }
         s.connect(new InetSocketAddress(p.host, p.port), 6000);
         s.setSoTimeout(15000);
         s.setTcpNoDelay(true);
@@ -214,6 +237,8 @@ public class ProxyVpnService extends VpnService implements LocalSocksRelay.Upstr
         String yaml = "misc:\n" +
                 "  tcp-read-write-timeout: 480000\n" +
                 "  udp-read-write-timeout: 15000\n" +
+                "  log-file: '" + new File(getFilesDir(), "hev.log").getAbsolutePath() + "'\n" +
+                "  log-level: debug\n" +
                 "tunnel:\n" +
                 "  mtu: 8500\n" +
                 "  ipv4: 198.18.0.1\n" +
@@ -288,6 +313,7 @@ public class ProxyVpnService extends VpnService implements LocalSocksRelay.Upstr
         }
         ProxyManager pm = ProxyManager.get(this);
         pm.setProtector(s -> false);
+        pm.setVpnActive(false);
     }
 
     @Override
