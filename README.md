@@ -13,6 +13,11 @@ Geo-Blockades. Fernbedienungs-tauglich (D-Pad-Navigation).
 
 - **169 Pornoseiten** als Liste (Titel + Suche), aus dem Cumination-Source
   extrahiert (`extract_sites.py` generiert `app/assets/sites.json`)
+- **Eigene Site-Liste ohne Rebuild**: Button "URL" → JSON-URL eintragen
+  (z.B. GitHub Raw, eigener Server). Format = Array aus
+  `{"id","title","url"}`. Fetch + Cache unter `filesDir/sites-remote.json`;
+  bei Fehler/Offline bleibt die Cache- bzw. Standardliste aktiv.
+  Leeres Feld = eingebaute 171er-Liste (169 Sites + IP-TEST/PROXY-CHECK).
 - **WebView-Player**: HTML5-Video, Desktop-User-Agent, Zoom, Zurueck-Navigation
 - **In-App Proxy-Rotation**:
   - Laedt Free-Proxy-Listen (proxyscrape + geonode, socks5 + http)

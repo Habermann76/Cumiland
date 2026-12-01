@@ -46,6 +46,10 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private ProxyManager pm;
     private boolean vpnRunning;
+    private SharedPreferences sp;
+    private String sitesUrl = "";
+    private static final String SITES_URL_KEY = "sites_url";
+    private static final String SITES_CACHE = "sites-remote.json";
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -53,6 +57,8 @@ public class MainActivity extends Activity {
         getWindow().addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
 
         SharedPreferences sp = getSharedPreferences(PREFS, MODE_PRIVATE);
+        this.sp = sp;
+        this.sitesUrl = sp.getString(SITES_URL_KEY, "");
         if (!sp.getBoolean("age_ok", false)) {
             new AlertDialog.Builder(this)
                     .setTitle("Cumiland")
@@ -116,9 +122,14 @@ public class MainActivity extends Activity {
             pm.refreshAsync();
             Toast.makeText(this, "Proxy-Listen werden neu geladen", Toast.LENGTH_SHORT).show();
         });
-        LinearLayout.LayoutParams rp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        rp.setMargins(8, 0, 0, 0);
-        btnRow.addView(btnReload, rp);
+        btnRow.addView(btnReload, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnUrl = new Button(this);
+        btnUrl.setText("URL");
+        btnUrl.setOnClickListener(v -> editSitesUrl());
+        LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        up.setMargins(8, 0, 0, 0);
+        btnRow.addView(btnUrl, up);
 
         root.addView(btnRow);
 
@@ -156,6 +167,7 @@ public class MainActivity extends Activity {
 
         setContentView(root);
         loadSites();
+        loadSitesRemote();
         setupSearch(search);
 
         pm = ProxyManager.get(this);
@@ -188,6 +200,98 @@ public class MainActivity extends Activity {
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { applyFilter(s.toString()); }
             @Override public void afterTextChanged(Editable s) {}
         });
+    }
+
+    // ---------- Remote Site-Liste ----------
+
+    private void editSitesUrl() {
+        final EditText et = new EditText(this);
+        et.setText(sitesUrl);
+        et.setHint("https://.../sites.json (leer = Standardliste)");
+        et.setSingleLine(true);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        et.setPadding(pad, pad, pad, pad);
+        new AlertDialog.Builder(this)
+                .setTitle("Sites-URL")
+                .setMessage("JSON-Array wie sites.json. Leer = eingebaute 171er-Liste.\nCache-Datei: filesDir/" + SITES_CACHE)
+                .setView(et)
+                .setPositiveButton("Speichern", (d, w) -> {
+                    sitesUrl = et.getText().toString().trim();
+                    sp.edit().putString(SITES_URL_KEY, sitesUrl).apply();
+                    Toast.makeText(this, "Sites werden neu geladen", Toast.LENGTH_SHORT).show();
+                    loadSitesRemote();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    /** Remote-Liste laden: erst Cache, dann URL im Hintergrund. */
+    private void loadSitesRemote() {
+        // 1) Cache aus letztem erfolgreichen Fetch
+        try {
+            java.io.File cf = new java.io.File(getFilesDir(), SITES_CACHE);
+            if (cf.exists()) {
+                java.io.BufferedReader r = new java.io.BufferedReader(new java.io.FileReader(cf));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = r.readLine()) != null) sb.append(line);
+                r.close();
+                List<Site> cached = parseSites(sb.toString());
+                if (!cached.isEmpty()) { setSites(cached); return; }
+            }
+        } catch (Exception ignored) {}
+        // 2) Remote-URL fetchen
+        final String url = sitesUrl;
+        if (url.isEmpty()) return;
+        new Thread(() -> {
+            try {
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                c.setConnectTimeout(10000);
+                c.setReadTimeout(15000);
+                c.setRequestProperty("User-Agent", "Cumiland/0.1");
+                if (c.getResponseCode() != 200) return;
+                java.io.BufferedReader r = new java.io.BufferedReader(new java.io.InputStreamReader(c.getInputStream(), "UTF-8"));
+                StringBuilder sb = new StringBuilder();
+                String line;
+                while ((line = r.readLine()) != null) sb.append(line);
+                r.close();
+                c.disconnect();
+                final String body = sb.toString();
+                final List<Site> parsed = parseSites(body);
+                if (parsed.isEmpty()) return;
+                // Cache speichern
+                try {
+                    java.io.FileWriter w = new java.io.FileWriter(new java.io.File(getFilesDir(), SITES_CACHE));
+                    w.write(body);
+                    w.close();
+                } catch (Exception ignored) {}
+                runOnUiThread(() -> {
+                    setSites(parsed);
+                    Toast.makeText(this, parsed.size() + " Sites von Remote-URL", Toast.LENGTH_SHORT).show();
+                });
+            } catch (Exception ignored) {}
+        }, "sites-fetch").start();
+    }
+
+    private List<Site> parseSites(String json) {
+        List<Site> out = new ArrayList<>();
+        try {
+            JSONArray arr = new JSONArray(json);
+            for (int i = 0; i < arr.length(); i++) {
+                JSONObject o = arr.getJSONObject(i);
+                String id = o.optString("id", "site" + i);
+                String title = o.optString("title", id);
+                String u = o.optString("url", "");
+                if (u.startsWith("http")) out.add(new Site(id, title, u));
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private void setSites(List<Site> sites) {
+        all.clear();
+        all.addAll(sites);
+        applyFilter("");
     }
 
     private void applyFilter(String q) {
