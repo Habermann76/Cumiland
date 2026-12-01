@@ -1,0 +1,87 @@
+# Cumiland
+
+Android-App: WebView-basierter Browser fuer die **169 Sites** der
+[Kodi-Addon Cumination](https://github.com/dobbelina/repository.dobbelina)
+(`plugin.video.cumination`), plus integrierte **Proxy-Rotation** fuer
+Geo-Blockades. Fernbedienungs-tauglich (D-Pad-Navigation).
+
+> **Nur fuer Erwachsene (18+).** Die App oeffnet beim ersten Start einen
+> Alters-Dialog. Inhalte werden von Drittseiten geladen - Cumiland
+> scrape/bündelt keine Videos selbst.
+
+## Features
+
+- **169 Pornoseiten** als Liste (Titel + Suche), aus dem Cumination-Source
+  extrahiert (`extract_sites.py` generiert `app/assets/sites.json`)
+- **WebView-Player**: HTML5-Video, Desktop-User-Agent, Zoom, Zurueck-Navigation
+- **In-App Proxy-Rotation**:
+  - Laedt Free-Proxy-Listen (proxyscrape + geonode, socks5 + http)
+  - Testet ~120 Kandidaten parallel (CONNECT-Test auf gstatic/generate_204)
+  - Behaelt die 25 schnellsten funktionierenden
+  - Auto-Rotation alle 10 min + manuell per "Wechseln"-Button
+  - Fehler-Proxies werden nach 3Fails ausgemustert
+- **VPN-Tunnel pro App**: `VpnService` + [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel)
+  (native tun2socks). hev → lokales SOCKS5-Relay (127.0.0.1) → Remote-Proxy
+  (socks5/http CONNECT). Upstream-Sockets werden per `protect()` aus dem
+  Tunnel genommen. `addAllowedApplication` → nur Cumiland-Traffic wird
+  getunnelt, nicht das ganze Geraet.
+- **DNS**: hev `mapdns` (Fake-IP 100.64.0.0/10, Resolver 198.18.0.2) loest
+  Domains remote ueber den Proxy auf - noetig weil SOCKS5-UDP auf free
+  Proxies nicht verfuegbar ist.
+
+## Build
+
+Voraussetzung: JDK 17, Android SDK (cmdline-tools; platform android-34,
+build-tools 34.0.0, platform-tools). Das Repo-SDK liegt unter
+`android-sdk/` (gitignored - selbst installieren oder vorhanden lassen).
+
+```powershell
+powershell -ExecutionPolicy Bypass -File build.ps1
+# -> Cumiland.apk (signiert mit Debug-Keystore in out/)
+```
+
+Die Toolchain ist komplett manuell (aapt2 → javac → d8 → zipalign →
+apksigner), kein Gradle noetig. Die `hev-socks5-tunnel.aar` (v2.20.0)
+liegt in `app/libs/` und wird von `build.ps1` nach `app/libs/aar-x/`
+entpackt (Klassen + `lib/<abi>/libhev-socks5-tunnel.so`).
+
+## Architektur
+
+```
+WebView (Cumiland, erlaubte App)
+   │  TCP/UDP via TUN (198.18.0.1, DNS 198.18.0.2)
+   ▼
+hev-socks5-tunnel (native, TProxyService)
+   │  SOCKS5 → 127.0.0.1:<relayPort>
+   ▼
+LocalSocksRelay (Java, SOCKS5-Server)
+   │  CONNECT host:port
+   ▼
+Remote-Proxy (socks5 oder http CONNECT, per protect() direkt)
+   │
+   ▼
+Ziel-Seite
+```
+
+`ProxyVpnService` implementiert `LocalSocksRelay.UpstreamConnector`:
+pro Verbindung werden bis zu 4 Proxies aus der aktiven Liste versucht
+(aktiver zuerst), Fehlschlaege rotieren den aktiven Proxy.
+
+## Bekannte Grenzen
+
+- **UDP/QUIC**: Free-SOCKS5-Proxies unterstuetzen meist keinen UDP-ASSOCIATE;
+  hev versucht es, scheitert, Browser fallen auf TCP/443 zurueck. Funktioniert,
+  aber ggf. langsamere Video-Starts.
+- **Free-Proxies sind unzuverlaessig**: ständige Churn. Die App testet und
+  rotiert automatisch; "Neu laden" holt frische Listen.
+- **IPS**: keine - der gesamte WebView-Traffic laeuft durch den Proxy.
+  Verbindungen zum Proxy selbst sind `protect()`ed (direkt).
+- minSdk 26, targetSdk 34. `addAllowedApplication` nur API 29+; darunter
+  wird alles getunnelt (Fallback).
+
+## Danksagung
+
+- Site-Liste + Idee: [dobbelina/repository.dobbelina](https://github.com/dobbelina/repository.dobbelina)
+  (Cumination, GPLv3 - die extrahierten Metadaten (Name/Titel/URL) stammen
+  aus dessen `AdultSite(...)`-Definitionen)
+- TUN-Stack: [heiher/hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel) (MIT)
