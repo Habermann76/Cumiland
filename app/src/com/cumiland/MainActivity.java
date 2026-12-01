@@ -20,6 +20,7 @@ import android.widget.Button;
 import android.widget.EditText;
 import android.widget.LinearLayout;
 import android.widget.ListView;
+import android.widget.ScrollView;
 import android.widget.TextView;
 import android.widget.Toast;
 
@@ -36,6 +37,10 @@ public class MainActivity extends Activity {
 
     private static final int REQ_VPN = 42;
     private static final String PREFS = "cumiland";
+    private static final int C_BG = Color.rgb(18, 18, 24);
+    private static final int C_BTN = Color.rgb(45, 45, 58);
+    private static final int C_BTN_FOCUS = Color.rgb(255, 140, 0);
+    private static final int C_ROW_FOCUS = Color.rgb(255, 105, 180);
 
     private ListView list;
     private TextView statusView;
@@ -79,7 +84,7 @@ public class MainActivity extends Activity {
         LinearLayout root = new LinearLayout(this);
         root.setOrientation(LinearLayout.VERTICAL);
         root.setPadding(24, 16, 24, 16);
-        root.setBackgroundColor(Color.rgb(18, 18, 24));
+        root.setBackgroundColor(C_BG);
 
         TextView title = new TextView(this);
         title.setText("CUMILAND");
@@ -105,6 +110,7 @@ public class MainActivity extends Activity {
         LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
         bp.setMargins(0, 0, 8, 0);
         btnRow.addView(btnVpn, bp);
+        styleTvButton(btnVpn);
 
         Button btnSwitch = new Button(this);
         btnSwitch.setText("Wechseln");
@@ -115,6 +121,7 @@ public class MainActivity extends Activity {
             refreshStatus();
         });
         btnRow.addView(btnSwitch, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        styleTvButton(btnSwitch);
 
         Button btnReload = new Button(this);
         btnReload.setText("Neu laden");
@@ -123,13 +130,21 @@ public class MainActivity extends Activity {
             Toast.makeText(this, "Proxy-Listen werden neu geladen", Toast.LENGTH_SHORT).show();
         });
         btnRow.addView(btnReload, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        styleTvButton(btnReload);
 
         Button btnUrl = new Button(this);
         btnUrl.setText("URL");
         btnUrl.setOnClickListener(v -> editSitesUrl());
-        LinearLayout.LayoutParams up = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        up.setMargins(8, 0, 0, 0);
-        btnRow.addView(btnUrl, up);
+        btnRow.addView(btnUrl, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+        styleTvButton(btnUrl);
+
+        Button btnPx = new Button(this);
+        btnPx.setText("Proxy+");
+        btnPx.setOnClickListener(v -> editProxies());
+        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        pp.setMargins(8, 0, 0, 0);
+        btnRow.addView(btnPx, pp);
+        styleTvButton(btnPx);
 
         root.addView(btnRow);
 
@@ -137,6 +152,8 @@ public class MainActivity extends Activity {
         search.setHint("Suchen ...");
         search.setTextColor(Color.WHITE);
         search.setHintTextColor(Color.GRAY);
+        search.setOnFocusChangeListener((v, has) ->
+                v.setBackgroundColor(has ? Color.rgb(35, 35, 50) : C_BG));
         LinearLayout.LayoutParams sp2 = new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         sp2.setMargins(0, 10, 0, 6);
         root.addView(search, sp2);
@@ -154,13 +171,16 @@ public class MainActivity extends Activity {
         };
         list.setAdapter(adapter);
         list.setDivider(new android.graphics.drawable.ColorDrawable(Color.rgb(50, 50, 60)));
+        list.setSelector(new android.graphics.drawable.ColorDrawable(C_ROW_FOCUS));
         list.setTranscriptMode(ListView.TRANSCRIPT_MODE_NORMAL);
         list.setCacheColorHint(Color.TRANSPARENT);
         list.setOnItemClickListener((p, v, pos, id) -> {
             Site s = shown.get(pos);
-            Intent i = new Intent(this, WebActivity.class);
+            Intent i = new Intent(this, SiteActivity.class);
             i.putExtra("url", s.url);
             i.putExtra("title", s.title);
+            i.putExtra("region", s.region);
+            i.putExtra("id", s.id);
             startActivity(i);
         });
         root.addView(list, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
@@ -173,6 +193,20 @@ public class MainActivity extends Activity {
         pm = ProxyManager.get(this);
         pm.ensureLoaded();
         refreshStatusLoop();
+        // TV-Fokus: Liste hat initial den Fokus, damit D-Pad sofort funktioniert
+        list.post(() -> {
+            list.requestFocus();
+            list.setSelection(0);
+        });
+    }
+
+    /** TV-tauglicher Fokus-Style: orangener Hintergrund + dunkle Schrift bei Fokus. */
+    private void styleTvButton(Button b) {
+        b.setTextColor(Color.WHITE);
+        b.setOnFocusChangeListener((v, has) -> {
+            v.setBackgroundColor(has ? C_BTN_FOCUS : C_BTN);
+            b.setTextColor(has ? Color.BLACK : Color.WHITE);
+        });
     }
 
     private void loadSites() {
@@ -186,7 +220,8 @@ public class MainActivity extends Activity {
             JSONArray arr = new JSONArray(sb.toString());
             for (int i = 0; i < arr.length(); i++) {
                 JSONObject o = arr.getJSONObject(i);
-                all.add(new Site(o.optString("id"), o.optString("title"), o.optString("url")));
+                all.add(new Site(o.optString("id"), o.optString("title"), o.optString("url"),
+                        o.optString("region", "")));
             }
         } catch (Exception e) {
             Toast.makeText(this, "sites.json Fehler: " + e.getMessage(), Toast.LENGTH_LONG).show();
@@ -220,6 +255,32 @@ public class MainActivity extends Activity {
                     sp.edit().putString(SITES_URL_KEY, sitesUrl).apply();
                     Toast.makeText(this, "Sites werden neu geladen", Toast.LENGTH_SHORT).show();
                     loadSitesRemote();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    /** Dialog fuer eigene/bezahlte Proxies (eine Zeile pro Proxy). */
+    private void editProxies() {
+        final EditText et = new EditText(this);
+        et.setText(pm.getCustomProxiesText());
+        et.setHint("socks5://user:pass@host:port\nhttp://host:port\nhost:port:user:pass");
+        et.setMinLines(4);
+        et.setGravity(Gravity.TOP | Gravity.START);
+        et.setTextColor(Color.WHITE);
+        et.setHintTextColor(Color.GRAY);
+        int pad = (int) (12 * getResources().getDisplayMetrics().density);
+        et.setPadding(pad, pad, pad, pad);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(et);
+        new AlertDialog.Builder(this)
+                .setTitle("Eigene Proxies")
+                .setMessage("Eine Zeile pro Proxy. Eigene Proxies haben Vorrang vor Free-Listen.\nMit Auth: socks5://user:pass@host:port")
+                .setView(sv)
+                .setPositiveButton("Speichern", (d, w) -> {
+                    pm.setCustomProxiesText(et.getText().toString());
+                    Toast.makeText(this, "Proxies gespeichert", Toast.LENGTH_SHORT).show();
+                    refreshStatus();
                 })
                 .setNegativeButton("Abbrechen", null)
                 .show();
@@ -282,7 +343,7 @@ public class MainActivity extends Activity {
                 String id = o.optString("id", "site" + i);
                 String title = o.optString("title", id);
                 String u = o.optString("url", "");
-                if (u.startsWith("http")) out.add(new Site(id, title, u));
+                if (u.startsWith("http")) out.add(new Site(id, title, u, o.optString("region", "")));
             }
         } catch (Exception ignored) {}
         return out;

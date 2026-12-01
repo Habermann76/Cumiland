@@ -1,0 +1,208 @@
+package com.cumiland;
+
+import java.net.URL;
+import java.util.ArrayList;
+import java.util.LinkedHashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.regex.Matcher;
+import java.util.regex.Pattern;
+
+/**
+ * Generischer HTML-Scraper: holt eine Tube-Site und extrahiert
+ * Kategorien + Video-Eintraege (Titel, Seiten-URL, Thumbnail).
+ * Regex-basiert, heuristisch - funktioniert bei den meisten
+ * WP-/Custom-Tube-Sites, kann bei exotischen Layouts leer bleiben.
+ */
+public class SiteScraper {
+
+    public static class Video {
+        public String title;
+        public String pageUrl;
+        public String thumbUrl;
+    }
+
+    public static class Category {
+        public String name;
+        public String url;
+    }
+
+    public static class Result {
+        public final List<Category> categories = new ArrayList<>();
+        public final List<Video> videos = new ArrayList<>();
+        public String nextUrl;
+        public String error;
+        public boolean ok;
+    }
+
+    private static final Pattern A_TAG = Pattern.compile(
+            "<a\\b[^>]*?href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</a>",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern IMG_TAG = Pattern.compile(
+            "<img\\b[^>]*>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern IMG_SRC = Pattern.compile(
+            "(?:data-src|data-original|data-lazy-src|data-thumb|data-image|data-webp|src|data-srcset)\\s*=\\s*[\"']([^\"']+)[\"']",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern SRCSET = Pattern.compile(
+            "srcset\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern TITLE_ATTR = Pattern.compile(
+            "title\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern IMG_ALT = Pattern.compile(
+            "alt\\s*=\\s*[\"']([^\"']*)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern BASE_TAG = Pattern.compile(
+            "<base\\b[^>]*?href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>",
+            Pattern.CASE_INSENSITIVE);
+    private static final Pattern SCRIPT_STYLE = Pattern.compile(
+            "<(script|style)\\b[^>]*>.*?</\\1>",
+            Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern CAT_HINT = Pattern.compile(
+            "(?i)(categor|tags?|genre|pornstar|model|channel|collection|playlist|album|/star|/pornstar|/model|/category|/tag|/genre|/channel)");
+    private static final Pattern NEXT_HINT = Pattern.compile(
+            "(?i)(rel\\s*=\\s*[\"']next|>\\s*(next|weiter|›|»|››|>|&rsaquo;)\\s*<)");
+    private static final Pattern FILE_EXT = Pattern.compile(
+            "(?i)\\.(mp4|webm|m3u8|jpg|jpeg|png|gif|webp)(\\?|#|$)");
+    private static final Pattern STRIP_TAGS = Pattern.compile("<[^>]+>");
+    private static final Pattern WS = Pattern.compile("\\s+");
+
+    private static final int MAX_CATEGORIES = 40;
+    private static final int MAX_VIDEOS = 80;
+
+    public static Result scrape(String pageUrl, ProxyManager pm) {
+        Result r = new Result();
+        String html;
+        try {
+            html = pm.fetchText(pageUrl);
+        } catch (Exception e) {
+            r.error = e.getMessage();
+            return r;
+        }
+        if (html == null || html.length() < 200) {
+            r.error = "leere/zu kleine Antwort";
+            return r;
+        }
+        parse(html, pageUrl, r);
+        r.ok = !r.videos.isEmpty() || !r.categories.isEmpty();
+        if (!r.ok) r.error = "keine Eintraege gefunden (Site-Layout evtl. nicht unterstuetzt)";
+        return r;
+    }
+
+    private static void parse(String html, String pageUrl, Result r) {
+        // Grobe Bereinigung
+        html = SCRIPT_STYLE.matcher(html).replaceAll(" ");
+        html = html.replaceAll("<!--[\\s\\S]*?-->", " ");
+
+        // <base href> beruecksichtigen
+        String base = pageUrl;
+        Matcher bm = BASE_TAG.matcher(html);
+        if (bm.find()) base = resolve(pageUrl, bm.group(1));
+
+        Map<String, Video> videos = new LinkedHashMap<>();
+        Map<String, Category> cats = new LinkedHashMap<>();
+
+        Matcher m = A_TAG.matcher(html);
+        while (m.find() && (videos.size() < MAX_VIDEOS || cats.size() < MAX_CATEGORIES)) {
+            String href = m.group(1).trim();
+            String inner = m.group(2);
+            if (href.isEmpty() || href.startsWith("#") || href.toLowerCase().startsWith("javascript:")) continue;
+            String abs;
+            try { abs = resolve(base, href); } catch (Exception e) { continue; }
+            if (abs == null || !abs.toLowerCase().startsWith("http")) continue;
+
+            boolean hasImg = IMG_TAG.matcher(inner).find();
+            if (hasImg) {
+                // Video-Kandidat - title-Attribut des <a>-Tags priorisieren
+                String openTag = m.group(0);
+                int gt = openTag.indexOf('>');
+                if (gt > 0) openTag = openTag.substring(0, gt + 1);
+                String aTitle = null;
+                Matcher tm = TITLE_ATTR.matcher(openTag);
+                if (tm.find()) aTitle = tm.group(1);
+                Video v = extractVideo(inner, abs, pageUrl, aTitle);
+                if (v != null && !videos.containsKey(v.pageUrl)) videos.put(v.pageUrl, v);
+            } else {
+                // Kategorie-Kandidat?
+                String text = cleanText(inner);
+                if (text.isEmpty() || text.length() > 60) continue;
+                if (!CAT_HINT.matcher(abs).find() && !looksLikeCategory(text)) continue;
+                if (FILE_EXT.matcher(abs).find()) continue;
+                Category c = new Category();
+                c.name = text;
+                c.url = abs;
+                cats.putIfAbsent(abs, c);
+            }
+
+            // Next-Link?
+            if (r.nextUrl == null && NEXT_HINT.matcher(m.group(0)).find()) {
+                if (!abs.equals(pageUrl)) r.nextUrl = abs;
+            }
+        }
+        // rel="next" ohne Text-Match separat suchen
+        if (r.nextUrl == null) {
+            Matcher nm = Pattern.compile("<a\\b[^>]*?rel\\s*=\\s*[\"']next[\"'][^>]*?href\\s*=\\s*[\"']([^\"']+)", Pattern.CASE_INSENSITIVE).matcher(html);
+            if (nm.find()) {
+                try { r.nextUrl = resolve(base, nm.group(1)); } catch (Exception ignored) {}
+            }
+        }
+        r.categories.addAll(cats.values());
+        r.videos.addAll(videos.values());
+    }
+
+    private static Video extractVideo(String inner, String pageUrl, String basePage, String aTitle) {
+        Matcher im = IMG_TAG.matcher(inner);
+        if (!im.find()) return null;
+        String tag = im.group();
+        // Lazy-Loader: data-* Attribute bevorzugen, data:-Platzhalter ueberspringen
+        String thumb = null;
+        Matcher sm = IMG_SRC.matcher(tag);
+        while (sm.find()) {
+            String cand = sm.group(1);
+            if (cand != null && !cand.startsWith("data:")) { thumb = cand; break; }
+        }
+        if (thumb == null) {
+            Matcher ss = SRCSET.matcher(tag);
+            if (ss.find()) thumb = ss.group(1).split("[,\\s]+")[0];
+        }
+        String alt = null;
+        Matcher am = IMG_ALT.matcher(tag);
+        if (am.find()) alt = am.group(1);
+
+        String text = cleanText(STRIP_TAGS.matcher(inner).replaceAll(" "));
+        String title = (aTitle != null && !aTitle.trim().isEmpty()) ? aTitle.trim()
+                : (text.isEmpty() ? (alt == null ? "" : alt.trim()) : text);
+        if (title.isEmpty()) return null;
+        if (title.length() > 140) title = title.substring(0, 140);
+
+        Video v = new Video();
+        v.title = title;
+        v.pageUrl = pageUrl;
+        if (thumb != null) {
+            try { v.thumbUrl = resolve(basePage, thumb); } catch (Exception ignored) {}
+        }
+        return v;
+    }
+
+    private static String cleanText(String s) {
+        return WS.matcher(s.replaceAll("&nbsp;", " ").replaceAll("&amp;", "&")
+                .replaceAll("&#39;|&apos;", "'").replaceAll("&quot;", "\"")
+                .replaceAll("&lt;", "<").replaceAll("&gt;", ">")).replaceAll(" ").trim();
+    }
+
+    /** Text sieht nach Kategorie aus (kurz, keine Satzzeichen am Ende). */
+    private static boolean looksLikeCategory(String t) {
+        if (t.length() > 40) return false;
+        if (t.matches(".*[.!?].*")) return false;
+        // Verben/Werbung filtern
+        if (t.matches("(?i).*(login|sign|register|subscribe|advert|cookie|privacy|terms|contact|about|dmca|2257|report).*") ) return false;
+        return t.length() >= 2;
+    }
+
+    private static String resolve(String base, String href) {
+        try {
+            // Protocol-relative
+            if (href.startsWith("//")) href = "https:" + href;
+            return new URL(new URL(base), href).toString();
+        } catch (Exception e) {
+            return null;
+        }
+    }
+}

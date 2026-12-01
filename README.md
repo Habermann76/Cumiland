@@ -11,8 +11,17 @@ Geo-Blockades. Fernbedienungs-tauglich (D-Pad-Navigation).
 
 ## Features
 
-- **169 Pornoseiten** als Liste (Titel + Suche), aus dem Cumination-Source
-  extrahiert (`extract_sites.py` generiert `app/assets/sites.json`)
+- **220 Eintraege**: 169 Sites aus Cumination + 49 AWM-Netzwerk-UnterSites
+  (`awmnet.py`-Aggregator, via `extract_sites.py`) + IP-TEST/PROXY-CHECK.
+  Liste + Suche, D-Pad-tauglich.
+- **Kodi-artige Site-Ansicht** (`SiteActivity` + `SiteScraper`): generischer
+  HTML-Scraper extrahiert Kategorien und Video-Eintraege (Titel, URL,
+  Thumbnail - lazy-loader-sicher: data-src/data-webp vor src, data:-
+  Platzhalter werden uebersprungen, `<a title>` priorisiert).
+  Grid-UI mit 3 Spalten, Daumen-Vorschau (Memory+Disk-Cache),
+  Kategorien-Videos-Umschalter, Pagination ("Weiter"), Back-Stack.
+  WebView oeffnet sich nur noch zum Abspielen - keine ANRs mehr beim
+  Bloedern durch schwere Sites.
 - **Eigene Site-Liste ohne Rebuild**: Button "URL" → JSON-URL eintragen
   (z.B. GitHub Raw, eigener Server). Format = Array aus
   `{"id","title","url"}`. Fetch + Cache unter `filesDir/sites-remote.json`;
@@ -20,11 +29,23 @@ Geo-Blockades. Fernbedienungs-tauglich (D-Pad-Navigation).
   Leeres Feld = eingebaute 171er-Liste (169 Sites + IP-TEST/PROXY-CHECK).
 - **WebView-Player**: HTML5-Video, Desktop-User-Agent, Zoom, Zurueck-Navigation
 - **In-App Proxy-Rotation**:
-  - Laedt Free-Proxy-Listen (proxyscrape + geonode, socks5 + http)
-  - Testet ~120 Kandidaten parallel (CONNECT-Test auf gstatic/generate_204)
-  - Behaelt die 25 schnellsten funktionierenden
+  - Laedt Free-Proxy-Listen (proxyscrape + geonode + TheSpeedX +
+    proxy-list.download, socks5 + http)
+  - Testet ~500 Kandidaten parallel (CONNECT-Test auf gstatic/generate_204)
+  - Behaelt die 40 schnellsten funktionierenden
   - Auto-Rotation alle 10 min + manuell per "Wechseln"-Button
   - Fehler-Proxies werden nach 3Fails ausgemustert
+- **Eigene/bezahlte Proxies** (Button "Proxy+"): eine Zeile pro Proxy,
+  Formate `socks5://[user:pass@]host:port`, `http://host:port`,
+  `host:port:user:pass`. SOCKS5-User/Pass-Auth (RFC1929) und HTTP
+  `Proxy-Authorization: Basic` werden unterstuetzt. Eigene Proxies
+  haben Vorrang vor Free-Listen und werden nie durch Churn entfernt.
+- **Geo-Block-Auto-Fix**: Exit-Laender der Proxies werden per
+  ip-api.com durch den Proxy ermittelt (gecacht). Sites koennen in
+  sites.json ein `"region":"US"`-Feld tragen; WebView erkennt
+  HTTP 401/403/451 auf Main-Frame → `rotateForRegion()` + Auto-Reload.
+  Zusaetzlich lernt die App pro Host die zuletzt funktionierende
+  Proxy-Region (`host_country_map`).
 - **VPN-Tunnel pro App**: `VpnService` + [hev-socks5-tunnel](https://github.com/heiher/hev-socks5-tunnel)
   (native tun2socks). hev → lokales SOCKS5-Relay (127.0.0.1) → Remote-Proxy
   (socks5/http CONNECT). Upstream-Sockets werden per `protect()` aus dem

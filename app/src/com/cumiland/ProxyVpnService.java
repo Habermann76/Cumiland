@@ -41,6 +41,11 @@ public class ProxyVpnService extends VpnService implements LocalSocksRelay.Upstr
     private static final String CH = "cumiland";
     private static final int ID = 1;
 
+    /** true solange der TUN-Tunnel laeuft - Scraper/Geo-Logik fragen das ab. */
+    public static volatile boolean tunnelActive;
+    /** Lokaler SOCKS5-Relay-Port - App-interner Fetch geht darueber (Loopback). */
+    public static volatile int relayPort = -1;
+
     private ParcelFileDescriptor tunFd;
     private LocalSocksRelay relay;
     private Network underlyingNet;
@@ -85,6 +90,7 @@ public class ProxyVpnService extends VpnService implements LocalSocksRelay.Upstr
             relay = new LocalSocksRelay();
             relay.setConnector(this);
             int port = relay.start();
+            relayPort = port;
 
             File cfg = writeTproxyConfig(port);
 
@@ -107,6 +113,7 @@ public class ProxyVpnService extends VpnService implements LocalSocksRelay.Upstr
                 stopTunnel();
                 return;
             }
+            tunnelActive = true;
             startRotation();
             updateNotification("Tunnel aktiv - " + pm.getStatus());
         } catch (Exception e) {
@@ -161,12 +168,34 @@ public class ProxyVpnService extends VpnService implements LocalSocksRelay.Upstr
         s.setSoTimeout(15000);
         s.setTcpNoDelay(true);
         if ("socks5".equals(p.type)) {
-            s.getOutputStream().write(new byte[]{5, 1, 0});
+            if (p.user != null) {
+                s.getOutputStream().write(new byte[]{5, 2, 0, 2}); // no-auth + user/pass
+            } else {
+                s.getOutputStream().write(new byte[]{5, 1, 0});
+            }
             s.getOutputStream().flush();
             int[] resp = readN(s, 2);
-            if (resp == null || resp[0] != 5 || resp[1] != 0) {
+            if (resp == null || resp[0] != 5) {
                 s.close();
-                throw new IOException("socks5 auth refused");
+                throw new IOException("socks5 greeting failed");
+            }
+            if (resp[1] == 2) {
+                byte[] u = p.user.getBytes("UTF-8"), pw = (p.pass == null ? "" : p.pass).getBytes("UTF-8");
+                byte[] auth = new byte[3 + u.length + pw.length];
+                auth[0] = 1; auth[1] = (byte) u.length;
+                System.arraycopy(u, 0, auth, 2, u.length);
+                auth[2 + u.length] = (byte) pw.length;
+                System.arraycopy(pw, 0, auth, 3 + u.length, pw.length);
+                s.getOutputStream().write(auth);
+                s.getOutputStream().flush();
+                int[] ar = readN(s, 2);
+                if (ar == null || ar[0] != 1 || ar[1] != 0) {
+                    s.close();
+                    throw new IOException("socks5 auth refused");
+                }
+            } else if (resp[1] != 0) {
+                s.close();
+                throw new IOException("socks5 auth method refused: " + resp[1]);
             }
             byte[] hb;
             try { hb = host.getBytes("US-ASCII"); }
@@ -185,8 +214,15 @@ public class ProxyVpnService extends VpnService implements LocalSocksRelay.Upstr
                 throw new IOException("socks5 connect rep=" + (head != null ? head[1] : -1));
             }
         } else {
-            String cmd = "CONNECT " + host + ":" + port + " HTTP/1.1\r\nHost: " + host + ":" + port + "\r\n\r\n";
-            s.getOutputStream().write(cmd.getBytes("US-ASCII"));
+            StringBuilder cmd = new StringBuilder("CONNECT " + host + ":" + port + " HTTP/1.1\r\nHost: " + host + ":" + port + "\r\n");
+            if (p.user != null) {
+                String cred = android.util.Base64.encodeToString(
+                        (p.user + ":" + (p.pass == null ? "" : p.pass)).getBytes("UTF-8"),
+                        android.util.Base64.NO_WRAP);
+                cmd.append("Proxy-Authorization: Basic ").append(cred).append("\r\n");
+            }
+            cmd.append("\r\n");
+            s.getOutputStream().write(cmd.toString().getBytes("US-ASCII"));
             s.getOutputStream().flush();
             String status = readStatusLine(s);
             if (status == null || !status.contains(" 200")) {
@@ -304,6 +340,8 @@ public class ProxyVpnService extends VpnService implements LocalSocksRelay.Upstr
     }
 
     private void stopTunnel() {
+        tunnelActive = false;
+        relayPort = -1;
         if (rotateTask != null) ui.removeCallbacks(rotateTask);
         try { TProxyService.TProxyStopService(); } catch (Throwable ignored) {}
         if (relay != null) { relay.stop(); relay = null; }

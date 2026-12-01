@@ -19,6 +19,10 @@ import android.widget.ProgressBar;
 public class WebActivity extends Activity {
 
     private WebView web;
+    private String siteRegion = "";
+    private boolean geoRetried;
+    private String pageHost = "";
+    private ProxyManager pm;
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -54,6 +58,8 @@ public class WebActivity extends Activity {
                 pb.setProgress(newProgress);
             }
         });
+        pm = ProxyManager.get(this);
+
         web.setWebViewClient(new WebViewClient() {
             @Override
             public boolean shouldOverrideUrlLoading(WebView view, WebResourceRequest request) {
@@ -67,16 +73,65 @@ public class WebActivity extends Activity {
                 }
                 return false;
             }
+
+            @Override
+            public void onReceivedHttpError(WebView view, WebResourceRequest request, android.webkit.WebResourceResponse response) {
+                if (request.isForMainFrame() && response != null) {
+                    int code = response.getStatusCode();
+                    // 401/403/451 = typische Geo-/Access-Blocker
+                    if (code == 401 || code == 403 || code == 451) geoBlock("HTTP " + code);
+                }
+            }
+
+            @Override
+            public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
+                if (request.isForMainFrame()) geoBlock("Netzwerkfehler");
+            }
+
+            @Override
+            public void onPageFinished(WebView view, String url) {
+                // Lernt: welche Proxy-Region hat diese Seite funktioniert?
+                try {
+                    String h = Uri.parse(url).getHost();
+                    ProxyManager.Proxy ap = pm.getActive();
+                    if (h != null && ap != null && ap.country != null && !ap.country.isEmpty()) {
+                        pm.noteHostCountry(h, ap.country);
+                    }
+                } catch (Exception ignored) {}
+            }
         });
 
         String url = getIntent().getStringExtra("url");
         String title = getIntent().getStringExtra("title");
+        siteRegion = getIntent().getStringExtra("region");
+        if (siteRegion == null) siteRegion = "";
+        try { pageHost = Uri.parse(url).getHost(); } catch (Exception ignored) {}
         if (title != null) setTitle(title);
         if (url != null) web.loadUrl(url);
 
         root.addView(web, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
+    }
+
+    /** Verdacht auf Geo-Block: Proxy rotieren (passende Region) + einmal neu laden. */
+    private void geoBlock(String reason) {
+        if (geoRetried) return;
+        geoRetried = true;
+        if (!ProxyVpnService.tunnelActive) {
+            android.widget.Toast.makeText(this,
+                    "Blockiert? (" + reason + ") - App-VPN ist aus, Geo-Fix nur mit Proxy AN",
+                    android.widget.Toast.LENGTH_LONG).show();
+            return;
+        }
+        String cc = !siteRegion.isEmpty() ? siteRegion : pm.getHostCountry(pageHost);
+        pm.rotateForRegion(cc);
+        ProxyManager.Proxy ap = pm.getActive();
+        android.widget.Toast.makeText(this,
+                "Blockiert (" + reason + ") - rotiere Proxy" + (cc != null ? " [" + cc + "]" : "") +
+                        ": " + (ap != null ? ap.label() : "?"),
+                android.widget.Toast.LENGTH_LONG).show();
+        web.postDelayed(() -> { if (web != null) web.reload(); }, 800);
     }
 
     @Override
