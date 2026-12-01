@@ -139,6 +139,7 @@ public class SiteActivity extends Activity {
         grid.setHorizontalSpacing(14);
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
         grid.setSelector(new android.graphics.drawable.ColorDrawable(Color.rgb(255, 140, 0)));
+        grid.setDrawSelectorOnTop(true); // Kacheln haben eigene bg-Farbe - Fokus sonst unsichtbar
         adapter = new GridAdapter();
         grid.setAdapter(adapter);
         grid.setOnItemClickListener((p, v, pos, id) -> onItem(pos));
