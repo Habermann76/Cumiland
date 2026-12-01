@@ -47,6 +47,7 @@ public class MainActivity extends Activity {
     private Button btnVpn;
     private final List<Site> all = new ArrayList<>();
     private final List<Site> shown = new ArrayList<>();
+    private final List<Site> favs = new ArrayList<>();
     private ArrayAdapter<String> adapter;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private ProxyManager pm;
@@ -146,6 +147,14 @@ public class MainActivity extends Activity {
         btnRow.addView(btnPx, pp);
         styleTvButton(btnPx);
 
+        Button btnSearch = new Button(this);
+        btnSearch.setText("Suchen");
+        btnSearch.setOnClickListener(v -> editSearchTerms());
+        LinearLayout.LayoutParams sp3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
+        sp3.setMargins(8, 0, 0, 0);
+        btnRow.addView(btnSearch, sp3);
+        styleTvButton(btnSearch);
+
         root.addView(btnRow);
 
         EditText search = new EditText(this);
@@ -176,12 +185,20 @@ public class MainActivity extends Activity {
         list.setCacheColorHint(Color.TRANSPARENT);
         list.setOnItemClickListener((p, v, pos, id) -> {
             Site s = shown.get(pos);
-            Intent i = new Intent(this, SiteActivity.class);
-            i.putExtra("url", s.url);
-            i.putExtra("title", s.title);
-            i.putExtra("region", s.region);
-            i.putExtra("id", s.id);
-            startActivity(i);
+            if (s.id.startsWith("favvideo|")) {
+                Intent i = new Intent(this, WebActivity.class);
+                i.putExtra("url", s.url);
+                i.putExtra("title", s.title);
+                i.putExtra("region", s.region);
+                startActivity(i);
+            } else {
+                Intent i = new Intent(this, SiteActivity.class);
+                i.putExtra("url", s.url);
+                i.putExtra("title", s.title);
+                i.putExtra("region", s.region);
+                i.putExtra("id", s.id.startsWith("favsite|") ? s.id.substring(8) : s.id);
+                startActivity(i);
+            }
         });
         root.addView(list, new LinearLayout.LayoutParams(LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -355,9 +372,60 @@ public class MainActivity extends Activity {
         applyFilter("");
     }
 
+    private String lastQuery = "";
+
+    /** Globale Suchbegriffe verwalten (eine Zeile pro Begriff). */
+    private void editSearchTerms() {
+        final EditText et = new EditText(this);
+        StringBuilder sb = new StringBuilder();
+        for (String t : UserStore.getSearchTerms(this)) sb.append(t).append("\n");
+        et.setText(sb.toString().trim());
+        et.setHint("Suchbegriffe - eine Zeile pro Begriff");
+        et.setMinLines(5);
+        et.setGravity(Gravity.TOP | Gravity.START);
+        et.setTextColor(Color.WHITE);
+        et.setHintTextColor(Color.GRAY);
+        int pad = (int) (12 * getResources().getDisplayMetrics().density);
+        et.setPadding(pad, pad, pad, pad);
+        ScrollView sv = new ScrollView(this);
+        sv.addView(et);
+        new AlertDialog.Builder(this)
+                .setTitle("Meine Suchbegriffe (global)")
+                .setMessage("Erscheinen auf jeder Site als 'SUCHE: ...'-Kategorie.\\nZeilen loeschen = Begriff entfernen.")
+                .setView(sv)
+                .setPositiveButton("Speichern", (d, w) -> {
+                    List<String> terms = new ArrayList<>();
+                    for (String line : et.getText().toString().split("\\R")) {
+                        String t = line.trim();
+                        if (!t.isEmpty()) terms.add(t);
+                    }
+                    UserStore.setSearchTerms(this, terms);
+                    Toast.makeText(this, terms.size() + " Suchbegriffe gespeichert", Toast.LENGTH_SHORT).show();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    /** Favoriten als pseudo-Sites vor die normale Liste setzen. */
+    private void rebuildFavs() {
+        favs.clear();
+        for (UserStore.FavSite f : UserStore.getFavSites(this)) {
+            favs.add(new Site("favsite|" + f.url, "[FAV] " + f.title, f.url, f.region));
+        }
+        for (UserStore.FavVideo f : UserStore.getFavVideos(this)) {
+            favs.add(new Site("favvideo|" + f.url, "[FAV-VIDEO] " + f.title, f.url, ""));
+        }
+    }
+
     private void applyFilter(String q) {
+        lastQuery = q;
         shown.clear();
         String lq = q.toLowerCase();
+        rebuildFavs();
+        for (Site s : favs) {
+            if (q.isEmpty() || s.title.toLowerCase().contains(lq) || s.url.toLowerCase().contains(lq))
+                shown.add(s);
+        }
         for (Site s : all) {
             if (q.isEmpty() || s.title.toLowerCase().contains(lq) || s.url.toLowerCase().contains(lq))
                 shown.add(s);
@@ -424,6 +492,7 @@ public class MainActivity extends Activity {
         super.onResume();
         vpnRunning = isVpnRunning();
         if (btnVpn != null) btnVpn.setText(vpnRunning ? "Proxy: AN" : "Proxy: AUS");
+        if (adapter != null) applyFilter(lastQuery); // Favoriten-Liste frisch halten
     }
 
     private boolean isVpnRunning() {

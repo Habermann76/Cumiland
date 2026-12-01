@@ -51,22 +51,24 @@ public class SiteActivity extends Activity {
         @Override protected int sizeOf(String k, Bitmap v) { return v.getByteCount(); }
     };
 
-    private String siteTitle, siteUrl, siteRegion;
+    private String siteTitle, siteUrl, siteRegion, siteId;
     private ProxyManager pm;
 
     private TextView statusView;
     private GridView grid;
     private GridAdapter adapter;
-    private Button btnCats, btnVids, btnOpen, btnReload;
+    private Button btnCats, btnVids, btnOpen, btnReload, btnFav, btnSearch;
 
     private boolean showCategories = true;
     private boolean loading;
 
     private final List<SiteScraper.Category> cats = new ArrayList<>();
     private final List<SiteScraper.Video> videos = new ArrayList<>();
-    private final List<String> backStack = new ArrayList<>(); // besuchte Kategorie-URLs
+    private final List<String> backStack = new ArrayList<>(); // besuchte Seiten-URLs
+    private final List<String> searchTerms = new ArrayList<>(); // globale Suchbegriffe
     private String nextUrl;
     private String currentLabel = "";
+    private String lastTemplate; // Such-Template der aktuellen Site
 
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -76,8 +78,10 @@ public class SiteActivity extends Activity {
         siteTitle = getIntent().getStringExtra("title");
         siteUrl = getIntent().getStringExtra("url");
         siteRegion = getIntent().getStringExtra("region");
+        siteId = getIntent().getStringExtra("id");
         if (siteUrl == null) { finish(); return; }
         pm = ProxyManager.get(this);
+        searchTerms.addAll(UserStore.getSearchTerms(this));
         buildUi();
         load(siteUrl, siteTitle == null ? siteUrl : siteTitle, false);
     }
@@ -120,6 +124,13 @@ public class SiteActivity extends Activity {
         btnRow.addView(btnVids, w(8));
         btnRow.addView(btnOpen, w(8));
         btnRow.addView(btnReload, w(8));
+        btnFav = mkBtn("Fav");
+        btnFav.setOnClickListener(v -> toggleSiteFav());
+        btnRow.addView(btnFav, w(8));
+        btnSearch = mkBtn("Suche");
+        btnSearch.setOnClickListener(v -> promptSearch(""));
+        btnRow.addView(btnSearch, w(8));
+        updateFavLabel();
         root.addView(btnRow);
 
         grid = new GridView(this);
@@ -131,6 +142,18 @@ public class SiteActivity extends Activity {
         adapter = new GridAdapter();
         grid.setAdapter(adapter);
         grid.setOnItemClickListener((p, v, pos, id) -> onItem(pos));
+        grid.setOnItemLongClickListener((p, v, pos, id) -> {
+            if (!showCategories && pos < videos.size()) {
+                SiteScraper.Video vd = videos.get(pos);
+                UserStore.FavVideo fv = new UserStore.FavVideo(vd.title, vd.pageUrl, vd.thumbUrl);
+                boolean wasFav = UserStore.isFavVideo(this, vd.pageUrl);
+                UserStore.toggleFavVideo(this, fv);
+                Toast.makeText(this, wasFav ? "aus Favoriten entfernt" : "zu Favoriten hinzugefuegt",
+                        Toast.LENGTH_SHORT).show();
+                return true;
+            }
+            return false;
+        });
         root.addView(grid, new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, 0, 1f));
 
@@ -169,12 +192,19 @@ public class SiteActivity extends Activity {
 
     // ---------- Laden ----------
 
+    private interface ScrapeJob { SiteScraper.Result run(); }
+
     private void load(final String url, final String label, final boolean pushHistory) {
+        startScrape(() -> SiteScraper.scrape(url, pm), label, pushHistory, url);
+    }
+
+    private void startScrape(final ScrapeJob job, final String label,
+                             final boolean pushHistory, final String historyUrl) {
         if (loading) return;
         loading = true;
         statusView.setText("lade: " + label + " ...");
         new Thread(() -> {
-            SiteScraper.Result r = SiteScraper.scrape(url, pm);
+            SiteScraper.Result r = job.run();
             ui.post(() -> {
                 loading = false;
                 if (r.error != null && r.videos.isEmpty() && r.categories.isEmpty()) {
@@ -186,14 +216,65 @@ public class SiteActivity extends Activity {
                 videos.clear(); videos.addAll(r.videos);
                 nextUrl = r.nextUrl;
                 currentLabel = label;
-                if (pushHistory) backStack.add(url);
+                if (r.searchTemplate != null) lastTemplate = r.searchTemplate;
+                if (pushHistory) backStack.add(historyUrl != null ? historyUrl
+                        : (r.finalUrl != null ? r.finalUrl : siteUrl));
                 statusView.setText(label + " | " + videos.size() + " Videos, " + cats.size() + " Kategorien"
                         + (ProxyVpnService.tunnelActive ? " | VPN" : ""));
                 // Modus automatisch: Kategorien wenn vorhanden und Videos-Modus leer
-                if (showCategories && cats.isEmpty()) showCategories = false;
+                if (showCategories && cats.isEmpty() && searchTerms.isEmpty()) showCategories = false;
                 adapter.notifyDataSetChanged();
             });
         }, "scrape").start();
+    }
+
+    /** Suche auf dieser Site: Template wenn erkannt, sonst Fallbacks. */
+    private void loadSearch(final String term) {
+        UserStore.addSearchTerm(this, term); // global merken
+        searchTerms.clear();
+        searchTerms.addAll(UserStore.getSearchTerms(this));
+        startScrape(() -> SiteScraper.search(siteUrl, term, lastTemplate, pm),
+                "Suche: " + term, true, SiteScraper.searchUrl(siteUrl, term, lastTemplate));
+    }
+
+    /** Such-Dialog (auch als "Neue Suche" aus den Kategorie-Kacheln). */
+    private void promptSearch(final String preset) {
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setText(preset);
+        et.setHint("Suchbegriff (wird global gespeichert)");
+        et.setSingleLine(true);
+        int pad = (int) (16 * getResources().getDisplayMetrics().density);
+        et.setPadding(pad, pad, pad, pad);
+        new android.app.AlertDialog.Builder(this)
+                .setTitle("Auf " + (siteTitle == null ? "Site" : siteTitle) + " suchen")
+                .setMessage("Der Begriff wird global gespeichert und erscheint auf jeder Site als Kategorie.")
+                .setView(et)
+                .setPositiveButton("Suchen", (d, w) -> {
+                    String t = et.getText().toString().trim();
+                    if (!t.isEmpty()) loadSearch(t);
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    private void toggleSiteFav() {
+        if (siteId == null || siteUrl == null) {
+            Toast.makeText(this, "kein Site-Kontext", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        UserStore.FavSite fs = new UserStore.FavSite(siteId,
+                siteTitle == null ? siteUrl : siteTitle, siteUrl, siteRegion);
+        boolean wasFav = UserStore.isFavSite(this, siteUrl);
+        UserStore.toggleFavSite(this, fs);
+        updateFavLabel();
+        Toast.makeText(this, wasFav ? "Site aus Favoriten entfernt" : "Site zu Favoriten hinzugefuegt",
+                Toast.LENGTH_SHORT).show();
+    }
+
+    private void updateFavLabel() {
+        if (btnFav == null) return;
+        boolean fav = siteUrl != null && UserStore.isFavSite(this, siteUrl);
+        btnFav.setText(fav ? "Fav*" : "Fav");
     }
 
     private void loadMore() {
@@ -211,13 +292,21 @@ public class SiteActivity extends Activity {
 
     private void onItem(int pos) {
         if (showCategories) {
-            if (pos == cats.size()) { // "Alle Videos" am Ende
+            int termCount = searchTerms.size();
+            int catOffset = pos - termCount;
+            if (pos < termCount) {
+                loadSearch(searchTerms.get(pos));
+                return;
+            }
+            if (catOffset == cats.size()) { // "Alle Videos" am Ende
                 backStack.clear();
                 load(siteUrl, siteTitle == null ? siteUrl : siteTitle, false);
                 return;
             }
-            SiteScraper.Category c = cats.get(pos);
-            load(c.url, c.name, true);
+            if (catOffset >= 0 && catOffset < cats.size()) {
+                SiteScraper.Category c = cats.get(catOffset);
+                load(c.url, c.name, true);
+            }
         } else {
             if (pos < videos.size()) {
                 SiteScraper.Video v = videos.get(pos);
@@ -247,7 +336,7 @@ public class SiteActivity extends Activity {
 
     private class GridAdapter extends BaseAdapter {
         @Override public int getCount() {
-            if (showCategories) return cats.size() + 1; // + "Alle Videos"
+            if (showCategories) return searchTerms.size() + cats.size() + 1; // + "Alle Videos"
             return videos.size() + (nextUrl != null ? 1 : 0);
         }
         @Override public Object getItem(int pos) { return pos; }
@@ -271,11 +360,16 @@ public class SiteActivity extends Activity {
                 t.setPadding(16, 60, 16, 60);
                 t.setBackgroundColor(C_PANEL);
             }
-            if (pos == cats.size()) {
+            int termCount = searchTerms.size();
+            int catOffset = pos - termCount;
+            if (pos < termCount) {
+                t.setText(" SUCHE: " + searchTerms.get(pos) + " ");
+                t.setTextColor(Color.rgb(255, 200, 80));
+            } else if (catOffset == cats.size()) {
                 t.setText(" Alle Videos ");
                 t.setTextColor(Color.rgb(255, 105, 180));
             } else {
-                SiteScraper.Category c = cats.get(pos);
+                SiteScraper.Category c = cats.get(catOffset);
                 t.setText(" " + c.name + " ");
                 t.setTextColor(C_TEXT);
             }

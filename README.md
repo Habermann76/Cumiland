@@ -22,6 +22,18 @@ Geo-Blockades. Fernbedienungs-tauglich (D-Pad-Navigation).
   Kategorien-Videos-Umschalter, Pagination ("Weiter"), Back-Stack.
   WebView oeffnet sich nur noch zum Abspielen - keine ANRs mehr beim
   Bloedern durch schwere Sites.
+- **Globale Suchbegriffe** (Button "Suchen" in der Site-Liste): eigene
+  Begriffe einmal eingeben (eine Zeile pro Begriff) - erscheinen auf
+  JEDER Site als goldene "SUCHE: ..."-Kachel im Kategorien-Raster.
+  Die Site-Suche nutzt ein automatisch erkanntes `<form>`-Template
+  ({q}-Platzhalter) oder Fallback-Patterns (?s=, /search/, ?q=).
+  Jeder ueber den "Suche"-Button getätigte Begriff wird automatisch
+  global gespeichert.
+- **Favoriten** (wie bei Cumination):
+  - Sites: "Fav"-Button in der Site-Ansicht
+  - Videos: Lang-Druck (OK-Taste halten) auf ein Video im Raster
+  - Favoriten erscheinen mit "[FAV]"/"[FAV-VIDEO]"-Präfix oben in
+    der Site-Liste und öffnen direkt die Site bzw. den Player.
 - **Eigene Site-Liste ohne Rebuild**: Button "URL" → JSON-URL eintragen
   (z.B. GitHub Raw, eigener Server). Format = Array aus
   `{"id","title","url"}`. Fetch + Cache unter `filesDir/sites-remote.json`;

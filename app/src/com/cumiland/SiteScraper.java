@@ -31,6 +31,8 @@ public class SiteScraper {
         public final List<Category> categories = new ArrayList<>();
         public final List<Video> videos = new ArrayList<>();
         public String nextUrl;
+        public String searchTemplate; // URL mit {q}-Platzhalter, null = nicht gefunden
+        public String finalUrl;       // URL die tatsächlich geliefert hat
         public String error;
         public boolean ok;
     }
@@ -69,6 +71,7 @@ public class SiteScraper {
 
     public static Result scrape(String pageUrl, ProxyManager pm) {
         Result r = new Result();
+        r.finalUrl = pageUrl;
         String html;
         try {
             html = pm.fetchText(pageUrl);
@@ -145,6 +148,99 @@ public class SiteScraper {
         }
         r.categories.addAll(cats.values());
         r.videos.addAll(videos.values());
+        r.searchTemplate = detectSearchTemplate(html, base);
+    }
+
+    // ---------- Suche ----------
+
+    private static final Pattern FORM_TAG = Pattern.compile(
+            "<form\\b[^>]*>(.*?)</form>", Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
+    private static final Pattern FORM_ACTION = Pattern.compile(
+            "action\\s*=\\s*[\"']([^\"']*)[\"']", Pattern.CASE_INSENSITIVE);
+    private static final Pattern INPUT_NAME = Pattern.compile(
+            "<input\\b[^>]*?name\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern SEARCH_NAME = Pattern.compile(
+            "(?i)^(q|s|query|search|keyword|term|keywords|text|word)$");
+
+    /** Findet die Such-URL der Site aus einem <form>-Tag -> Template mit {q}. */
+    private static String detectSearchTemplate(String html, String base) {
+        Matcher fm = FORM_TAG.matcher(html);
+        while (fm.find()) {
+            String form = fm.group(0);
+            String inner = fm.group(1);
+            Matcher im = INPUT_NAME.matcher(inner);
+            while (im.find()) {
+                String name = im.group(1);
+                if (!SEARCH_NAME.matcher(name).matches()) continue;
+                String action = "";
+                Matcher am = FORM_ACTION.matcher(form);
+                if (am.find()) action = am.group(1);
+                if (action.isEmpty() || action.startsWith("#") || action.toLowerCase().startsWith("javascript")) {
+                    action = base;
+                }
+                String abs;
+                try { abs = resolve(base, action); } catch (Exception e) { continue; }
+                if (abs == null) continue;
+                // Parameter anhängen
+                String sep = abs.contains("?") ? "&" : "?";
+                String templ = abs + sep + name + "={q}";
+                // sicherstellen dass es eine http-URL ist
+                if (templ.toLowerCase().startsWith("http")) return templ;
+            }
+        }
+        return null;
+    }
+
+    /** Generic-Fallbacks falls kein Form gefunden wurde. */
+    private static List<String> fallbackSearchUrls(String siteUrl, String term) {
+        String t = enc(term);
+        String b = siteUrl.endsWith("/") ? siteUrl.substring(0, siteUrl.length() - 1) : siteUrl;
+        List<String> out = new ArrayList<>();
+        out.add(b + "/?s=" + t);
+        out.add(b + "/search/" + t + "/");
+        out.add(b + "/search/" + t);
+        out.add(b + "/?q=" + t);
+        out.add(b + "/search?q=" + t);
+        out.add(b + "/search/?q=" + t);
+        out.add(b + "/tube/search/?q=" + t);
+        return out;
+    }
+
+    private static String enc(String s) {
+        try {
+            return java.net.URLEncoder.encode(s, "UTF-8").replace("+", "%20");
+        } catch (Exception e) { return s; }
+    }
+
+    /**
+     * Site-Suche: nutzt das erkannte Template, sonst Fallback-Patterns.
+     * Gibt das erste Result mit Treffern zurueck.
+     */
+    public static Result search(String siteUrl, String term, String template, ProxyManager pm) {
+        List<String> candidates = new ArrayList<>();
+        if (template != null && template.contains("{q}")) {
+            candidates.add(template.replace("{q}", enc(term)));
+        }
+        candidates.addAll(fallbackSearchUrls(siteUrl, term));
+        Result last = null;
+        int tried = 0;
+        for (String u : candidates) {
+            if (tried++ >= 4) break; // nicht zu viele Requests pro Suche
+            Result r = scrape(u, pm);
+            if (r.ok) return r;
+            last = r;
+        }
+        Result r = new Result();
+        r.error = "keine Suchergebnisse (" + (last != null && last.error != null ? last.error : "?") + ")";
+        return r;
+    }
+
+    /** Nur die URL bauen (Template oder erster Fallback) - fuer History. */
+    public static String searchUrl(String siteUrl, String term, String template) {
+        if (template != null && template.contains("{q}"))
+            return template.replace("{q}", enc(term));
+        List<String> f = fallbackSearchUrls(siteUrl, term);
+        return f.isEmpty() ? siteUrl : f.get(0);
     }
 
     private static Video extractVideo(String inner, String pageUrl, String basePage, String aTitle) {
