@@ -375,10 +375,13 @@ public class SiteActivity extends Activity {
         }
         @Override public Object getItem(int pos) { return pos; }
         @Override public long getItemId(int pos) { return pos; }
+        // View-Recycling trennt Kategorien (TextView) von Videos (LinearLayout)
+        @Override public int getViewTypeCount() { return 2; }
+        @Override public int getItemViewType(int pos) { return showCategories ? 0 : 1; }
 
         @Override public View getView(int pos, View convert, ViewGroup parent) {
             if (showCategories) return catView(pos, convert);
-            return videoView(pos, convert);
+            return videoView(pos, convert instanceof LinearLayout ? convert : null);
         }
 
         private View catView(int pos, View convert) {
@@ -414,7 +417,7 @@ public class SiteActivity extends Activity {
             LinearLayout cell;
             ImageView iv;
             TextView tt;
-            if (convert != null && convert.getTag() == null) {
+            if (convert != null && convert.getTag() != null) {
                 cell = (LinearLayout) convert;
                 iv = (ImageView) cell.getChildAt(0);
                 tt = (TextView) cell.getChildAt(1);
