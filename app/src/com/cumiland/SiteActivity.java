@@ -274,8 +274,11 @@ public class SiteActivity extends Activity {
                         historyUrl != null ? historyUrl
                                 : (r.finalUrl != null ? r.finalUrl : siteUrl),
                         label, showCategories));
+                String shown = historyUrl != null ? historyUrl
+                        : (r.finalUrl != null ? r.finalUrl : siteUrl);
                 statusView.setText(label + " | " + videos.size() + " Videos, " + cats.size() + " Kategorien"
-                        + (ProxyVpnService.tunnelActive ? " | VPN" : ""));
+                        + (ProxyVpnService.tunnelActive ? " | VPN" : "")
+                        + "\n" + shown);
                 adapter.notifyDataSetChanged();
             });
         }, "scrape").start();
