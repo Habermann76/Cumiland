@@ -64,7 +64,8 @@ public class SiteActivity extends Activity {
 
     private final List<SiteScraper.Category> cats = new ArrayList<>();
     private final List<SiteScraper.Video> videos = new ArrayList<>();
-    private final List<String> backStack = new ArrayList<>(); // besuchte Seiten-URLs
+    private final List<HistEntry> backStack = new ArrayList<>(); // besuchte Seiten + Modus
+    private Boolean pendingMode; // Modus fuer naechsten Load (BACK-Restore)
     private final List<String> searchTerms = new ArrayList<>(); // globale Suchbegriffe
     private String nextUrl;
     private String currentLabel = "";
@@ -118,7 +119,7 @@ public class SiteActivity extends Activity {
         btnVids = mkBtn("Videos");
         btnVids.setOnClickListener(v -> setMode(false));
         btnOpen = mkBtn("Seite öffnen");
-        btnOpen.setOnClickListener(v -> openWeb(siteUrl, siteTitle));
+        btnOpen.setOnClickListener(v -> openWeb(currentUrl(), currentLabel.isEmpty() ? siteTitle : currentLabel));
         btnReload = mkBtn("Neu");
         btnReload.setOnClickListener(v -> load(currentUrl(), currentLabel.isEmpty() ? siteTitle : currentLabel, false));
         btnRow.addView(btnCats, w(0));
@@ -164,7 +165,7 @@ public class SiteActivity extends Activity {
     }
 
     private String currentUrl() {
-        return backStack.isEmpty() ? siteUrl : backStack.get(backStack.size() - 1);
+        return backStack.isEmpty() ? siteUrl : backStack.get(backStack.size() - 1).url;
     }
 
     private LinearLayout.LayoutParams w(int leftMarginDp) {
@@ -199,8 +200,17 @@ public class SiteActivity extends Activity {
             return;
         }
         // Aktuelle Seite hat keine Kategorien -> dedizierten Index versuchen
+        setMode(true); // Index-Ergebnis muss als Kategorien erscheinen
         startScrape(() -> SiteScraper.categoryIndex(siteUrl, pm),
                 "Kategorien-Index", false, null);
+    }
+
+    private static class HistEntry {
+        final String url, label;
+        final boolean catsMode;
+        HistEntry(String url, String label, boolean catsMode) {
+            this.url = url; this.label = label; this.catsMode = catsMode;
+        }
     }
 
     // ---------- Laden ----------
@@ -221,6 +231,7 @@ public class SiteActivity extends Activity {
             ui.post(() -> {
                 loading = false;
                 if (r.error != null && r.videos.isEmpty() && r.categories.isEmpty()) {
+                    pendingMode = null;
                     statusView.setText("Fehler: " + r.error);
                     Toast.makeText(this, "Scrape fehlgeschlagen: " + r.error, Toast.LENGTH_LONG).show();
                     return;
@@ -230,15 +241,19 @@ public class SiteActivity extends Activity {
                 nextUrl = r.nextUrl;
                 currentLabel = label;
                 if (r.searchTemplate != null) lastTemplate = r.searchTemplate;
-                if (pushHistory) backStack.add(historyUrl != null ? historyUrl
-                        : (r.finalUrl != null ? r.finalUrl : siteUrl));
-                statusView.setText(label + " | " + videos.size() + " Videos, " + cats.size() + " Kategorien"
-                        + (ProxyVpnService.tunnelActive ? " | VPN" : ""));
                 // Beim Reinzoomen (Kategorie/Suche/Weiter) direkt Videos zeigen,
                 // wenn vorhanden - nur der erste Seitenaufruf startet in Kategorien
                 if (forceVideos || (pushHistory && !videos.isEmpty())) showCategories = false;
                 else if (showCategories && cats.isEmpty() && searchTerms.isEmpty()) showCategories = false;
                 forceVideos = false;
+                // BACK-Restore: Modus der Zielseite uebernehmen
+                if (pendingMode != null) { showCategories = pendingMode; pendingMode = null; }
+                if (pushHistory) backStack.add(new HistEntry(
+                        historyUrl != null ? historyUrl
+                                : (r.finalUrl != null ? r.finalUrl : siteUrl),
+                        label, showCategories));
+                statusView.setText(label + " | " + videos.size() + " Videos, " + cats.size() + " Kategorien"
+                        + (ProxyVpnService.tunnelActive ? " | VPN" : ""));
                 adapter.notifyDataSetChanged();
             });
         }, "scrape").start();
@@ -340,9 +355,11 @@ public class SiteActivity extends Activity {
             if (!backStack.isEmpty()) {
                 // aktuellen Seiten-Eintrag entfernen, eine Ebene hoch
                 backStack.remove(backStack.size() - 1);
-                String target = backStack.isEmpty() ? siteUrl
+                HistEntry target = backStack.isEmpty() ? null
                         : backStack.get(backStack.size() - 1);
-                load(target, "zurueck", false);
+                pendingMode = target != null ? target.catsMode : Boolean.TRUE;
+                load(target != null ? target.url : siteUrl,
+                        target != null ? target.label : (siteTitle == null ? siteUrl : siteTitle), false);
                 return true;
             }
         }
