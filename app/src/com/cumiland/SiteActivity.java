@@ -114,7 +114,7 @@ public class SiteActivity extends Activity {
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnCats = mkBtn("Kategorien");
-        btnCats.setOnClickListener(v -> setMode(true));
+        btnCats.setOnClickListener(v -> showCategories());
         btnVids = mkBtn("Videos");
         btnVids.setOnClickListener(v -> setMode(false));
         btnOpen = mkBtn("Seite öffnen");
@@ -190,6 +190,17 @@ public class SiteActivity extends Activity {
         showCategories = cats;
         adapter.notifyDataSetChanged();
         grid.setNumColumns(3);
+    }
+
+    /** Kategorien-Button: vorhandene Kacheln zeigen, sonst Site-Index laden. */
+    private void showCategories() {
+        if (!cats.isEmpty() || !searchTerms.isEmpty()) {
+            setMode(true);
+            return;
+        }
+        // Aktuelle Seite hat keine Kategorien -> dedizierten Index versuchen
+        startScrape(() -> SiteScraper.categoryIndex(siteUrl, pm),
+                "Kategorien-Index", false, null);
     }
 
     // ---------- Laden ----------

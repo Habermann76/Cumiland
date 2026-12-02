@@ -243,6 +243,30 @@ public class SiteScraper {
         return f.isEmpty() ? siteUrl : f.get(0);
     }
 
+    /**
+     * Kategorie-Uebersicht der Site: probiert uebliche Index-Pfade
+     * (/categories, /cat, ...) bis eine Seite mit Kategorie-Links kommt.
+     */
+    public static Result categoryIndex(String siteUrl, ProxyManager pm) {
+        String b = siteUrl.endsWith("/") ? siteUrl.substring(0, siteUrl.length() - 1) : siteUrl;
+        String[] candidates = {
+                b + "/categories/", b + "/categories", b + "/cat/", b + "/categories.html",
+                b + "/porn/categories/", b + "/tube/categories/"
+        };
+        Result last = null;
+        int tried = 0;
+        for (String u : candidates) {
+            if (tried++ >= 4) break;
+            Result r = scrape(u, pm);
+            if (!r.categories.isEmpty()) return r;
+            last = r;
+        }
+        Result r = new Result();
+        r.error = "kein Kategorie-Index gefunden";
+        r.finalUrl = siteUrl;
+        return r;
+    }
+
     private static Video extractVideo(String inner, String pageUrl, String basePage, String aTitle) {
         Matcher im = IMG_TAG.matcher(inner);
         if (!im.find()) return null;
