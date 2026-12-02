@@ -10,6 +10,20 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
     <uses-permission android:name="android.permission.POST_NOTIFICATIONS" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
+    <!-- Android 11+ Package-Sichtbarkeit: OpenVPN-App + Video-Player -->
+    <queries>
+        <package android:name="de.blinkt.openvpn" />
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="video/*" />
+        </intent>
+        <intent>
+            <action android:name="android.intent.action.VIEW" />
+            <data android:mimeType="application/vnd.android.package-archive" />
+        </intent>
+    </queries>
 
     <application
         android:label="Cumiland"
@@ -47,6 +61,12 @@
             android:name=".PlayerActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <provider
+            android:name=".ApkProvider"
+            android:authorities="com.cumiland.apks"
+            android:exported="false"
+            android:grantUriPermissions="true" />
 
         <service
             android:name=".ProxyVpnService"

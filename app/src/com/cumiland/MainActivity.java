@@ -28,6 +28,7 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 import java.io.BufferedReader;
+import java.io.File;
 import java.io.InputStream;
 import java.io.InputStreamReader;
 import java.util.ArrayList;
@@ -36,6 +37,7 @@ import java.util.List;
 public class MainActivity extends Activity {
 
     private static final int REQ_VPN = 42;
+    private static final int REQ_OVPN = 43;
     private static final String PREFS = "cumiland";
     private static final int C_BG = Color.rgb(18, 18, 24);
     private static final int C_BTN = Color.rgb(45, 45, 58);
@@ -50,6 +52,7 @@ public class MainActivity extends Activity {
     private ArrayAdapter<String> adapter;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private ProxyManager pm;
+    private OvpnManager ovpn;
     private boolean vpnRunning;
     private SharedPreferences sp;
     private String sitesUrl = "";
@@ -442,6 +445,8 @@ public class MainActivity extends Activity {
         if (requestCode == REQ_VPN) {
             if (resultCode == RESULT_OK) startVpn();
             else Toast.makeText(this, "VPN-Freigabe abgelehnt", Toast.LENGTH_SHORT).show();
+        } else if (requestCode == REQ_OVPN && ovpn != null) {
+            ovpn.onPermissionResult();
         }
     }
 
@@ -465,6 +470,7 @@ public class MainActivity extends Activity {
         if (statusView == null) return;
         String st = "Proxy: " + pm.getStatus();
         if (vpnRunning) st += " | VPN an";
+        if (ovpn != null && ovpn.isBound()) st += " | OVPN: " + ovpn.getState();
         ProxyManager.Proxy ap = pm.getActive();
         if (ap != null) st += " | " + ap.label();
         statusView.setText(st);
@@ -481,6 +487,7 @@ public class MainActivity extends Activity {
                 "Eigene Proxies ...",
                 "Externer Player ...",
                 "Sites-URL ...",
+                "OpenVPN (Geo-Block) ...",
                 "Suchbegriffe ..."
         };
         new AlertDialog.Builder(this)
@@ -500,13 +507,14 @@ public class MainActivity extends Activity {
                         case 3: editProxies(); break;
                         case 4: pickExternalPlayer(); break;
                         case 5: editSitesUrl(); break;
-                        case 6: editSearchTerms(); break;
+                        case 6: ovpnMenu(); break;
+                        case 7: editSearchTerms(); break;
                     }
                 })
                 .show();
     }
 
-    /** Externen Player waehlen (wie bei IPTV Smarters). */
+    /** Externen Player waehlen (wie bei IPTV Smarters) + Download-Angebot. */
     private void pickExternalPlayer() {
         Intent probe = new Intent(Intent.ACTION_VIEW).setType("video/*");
         List<android.content.pm.ResolveInfo> apps = getPackageManager().queryIntentActivities(probe, 0);
@@ -523,16 +531,162 @@ public class MainActivity extends Activity {
         }
         String cur = getSharedPreferences(PREFS, MODE_PRIVATE).getString("pref_player", "");
         int sel = pkgs.indexOf(cur);
+
+        // Installierte Apps sofort zeigen, Download-Katalog kommt async dazu
+        showPlayerDialog(names, pkgs, null, sel);
+        AppCatalog.loadAll((players, vpn) -> runOnUiThread(() -> {
+            // Dialog neu aufbauen mit Download-Eintraegen
+            List<String> n2 = new ArrayList<>(names);
+            List<String> p2 = new ArrayList<>(pkgs);
+            n2.add("── LADEN ──");
+            p2.add(null);
+            List<AppCatalog.Entry> dl = new ArrayList<>();
+            for (AppCatalog.Entry en : players) {
+                n2.add("⬇ " + en.name + "  [" + en.source + "]");
+                p2.add("dl:" + dl.size());
+                dl.add(en);
+            }
+            showPlayerDialog(n2, p2, dl, sel);
+        }));
+    }
+
+    private void showPlayerDialog(List<String> names, List<String> pkgs,
+                                  List<AppCatalog.Entry> dl, int sel) {
         new AlertDialog.Builder(this)
                 .setTitle("Externer Player")
                 .setSingleChoiceItems(names.toArray(new String[0]), Math.max(0, sel), (d, which) -> {
-                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
-                            .putString("pref_player", pkgs.get(which)).apply();
-                    Toast.makeText(this, "Player: " + names.get(which), Toast.LENGTH_SHORT).show();
+                    String p = pkgs.get(which);
+                    if (p == null) return; // Trennlinie
+                    if (p.startsWith("dl:")) {
+                        downloadAndInstall(dl.get(Integer.parseInt(p.substring(3))));
+                    } else {
+                        getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                                .putString("pref_player", p).apply();
+                        Toast.makeText(this, "Player: " + names.get(which), Toast.LENGTH_SHORT).show();
+                    }
                     d.dismiss();
                 })
                 .setNegativeButton("Abbrechen", null)
                 .show();
+    }
+
+    /** APK herunterladen und Installations-Dialog oeffnen. */
+    private void downloadAndInstall(final AppCatalog.Entry en) {
+        final android.app.AlertDialog.Builder b = new AlertDialog.Builder(this);
+        final android.widget.ProgressBar pb = new android.widget.ProgressBar(this, null,
+                android.R.attr.progressBarStyleHorizontal);
+        pb.setMax(100);
+        final TextView tv = new TextView(this);
+        tv.setText("Lade " + en.name + " ...");
+        tv.setTextColor(Color.WHITE);
+        tv.setPadding(40, 20, 40, 10);
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.addView(tv);
+        box.addView(pb);
+        final AlertDialog dlg = b.setView(box).setCancelable(false).create();
+        dlg.show();
+
+        final File dir = new File(getFilesDir(), "apks");
+        AppCatalog.download(en, dir, (done, total) -> runOnUiThread(() -> {
+            if (total > 0) pb.setProgress((int) (done * 100 / total));
+            tv.setText("Lade " + en.name + " ... " + (done / 1048576) + " MB"
+                    + (total > 0 ? " / " + (total / 1048576) : ""));
+        }), () -> {
+            dlg.dismiss();
+            // Neueste APK im Ordner finden (Name = bereinigt)
+            String fname = en.name.replaceAll("[^A-Za-z0-9._-]", "_") + ".apk";
+            File apk = new File(dir, fname);
+            if (apk.exists()) installApk(apk);
+            else Toast.makeText(this, "Download unvollstaendig", Toast.LENGTH_LONG).show();
+        }, msg -> runOnUiThread(() -> {
+            dlg.dismiss();
+            Toast.makeText(this, "Download fehlgeschlagen: " + msg, Toast.LENGTH_LONG).show();
+        }));
+    }
+
+    /** Package-Installer-Dialog oeffnen (content:// via ApkProvider). */
+    private void installApk(File apk) {
+        // Android 8+: "Unbekannte Apps installieren"-Recht noetig
+        if (android.os.Build.VERSION.SDK_INT >= 26
+                && !getPackageManager().canRequestPackageInstalls()) {
+            Intent s = new Intent(android.provider.Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
+                    android.net.Uri.parse("package:" + getPackageName()));
+            startActivity(s);
+            Toast.makeText(this, "BitteInstallation aus dieser App erlauben, dann erneut tippen", Toast.LENGTH_LONG).show();
+            return;
+        }
+        Intent i = new Intent(Intent.ACTION_VIEW);
+        i.setDataAndType(AppCatalog.apkUri(this, apk), "application/vnd.android.package-archive");
+        i.addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION | Intent.FLAG_ACTIVITY_NEW_TASK);
+        try {
+            startActivity(i);
+        } catch (Exception e) {
+            Toast.makeText(this, "Installations-Dialog fehlgeschlagen: " + e.getMessage(), Toast.LENGTH_LONG).show();
+        }
+    }
+
+    /** OpenVPN-Steuerung ueber die Remote-API von "OpenVPN for Android". */
+    private void ovpnMenu() {
+        if (ovpn == null) {
+            ovpn = new OvpnManager(this, new OvpnManager.Listener() {
+                @Override public void onState(String state, String message) {
+                    refreshStatus();
+                }
+                @Override public void onProfiles(List<de.blinkt.openvpn.api.APIVpnProfile> profiles) {
+                    showOvpnProfiles();
+                }
+                @Override public void onError(String msg) {
+                    Toast.makeText(MainActivity.this, msg, Toast.LENGTH_LONG).show();
+                }
+            });
+        }
+        if (!ovpn.isInstalled()) {
+            // OpenVPN-App fehlt -> Download-Angebot (kuriert + Katalog)
+            AppCatalog.loadAll((players, vpnApps) -> runOnUiThread(() -> {
+                List<String> names = new ArrayList<>();
+                for (AppCatalog.Entry en : vpnApps) names.add("⬇ " + en.name + "  [" + en.source + "]");
+                names.add("Abbrechen");
+                new AlertDialog.Builder(this)
+                        .setTitle("OpenVPN for Android fehlt - laden?")
+                        .setMessage("Geo-Block-Umschaltung braucht einen OpenVPN-Client.\nEmpfehlung: OpenVPN for Android (F-Droid).")
+                        .setItems(names.toArray(new String[0]), (d, which) -> {
+                            if (which < vpnApps.size()) downloadAndInstall(vpnApps.get(which));
+                        })
+                        .show();
+            }));
+            return;
+        }
+        ovpn.bind();
+        // Falls schon verbunden + Profile da: direkt Auswahl zeigen
+        if (ovpn.isPermitted() && !ovpn.getProfiles().isEmpty()) showOvpnProfiles();
+        else Toast.makeText(this, "Verbinde mit OpenVPN-App ...", Toast.LENGTH_SHORT).show();
+    }
+
+    private void showOvpnProfiles() {
+        List<de.blinkt.openvpn.api.APIVpnProfile> ps = ovpn.getProfiles();
+        List<String> names = new ArrayList<>();
+        for (de.blinkt.openvpn.api.APIVpnProfile p : ps) names.add(p.mName);
+        names.add("Trennen");
+        names.add("Abbrechen");
+        new AlertDialog.Builder(this)
+                .setTitle("OpenVPN - " + ovpn.getState()
+                        + (ovpn.getMessage().isEmpty() ? "" : " (" + ovpn.getMessage() + ")"))
+                .setItems(names.toArray(new String[0]), (d, which) -> {
+                    if (which < ps.size()) {
+                        ovpn.startProfile(ps.get(which).mUUID);
+                        Toast.makeText(this, "Verbinde: " + ps.get(which).mName, Toast.LENGTH_SHORT).show();
+                    } else if (which == ps.size()) {
+                        ovpn.disconnect();
+                    }
+                })
+                .show();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (ovpn != null) ovpn.unbind();
+        super.onDestroy();
     }
 
     @Override
