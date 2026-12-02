@@ -26,6 +26,7 @@ import androidx.media3.common.PlaybackException;
 import androidx.media3.common.Player;
 import androidx.media3.common.util.UnstableApi;
 import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.DefaultLoadControl;
 import androidx.media3.exoplayer.ExoPlayer;
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
 import androidx.media3.exoplayer.source.MediaSource;
@@ -174,7 +175,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
         mimeHint = lower.contains(".m3u8") ? MimeTypes.APPLICATION_M3U8 : null;
         MediaSource ms = msf.createMediaSource(mb.build());
 
-        player = new ExoPlayer.Builder(this).build();
+        player = newPlayer();
         player.addListener(this);
         player.setMediaSource(ms);
         player.setVideoSurfaceView(surface);
@@ -199,6 +200,15 @@ public class PlayerActivity extends Activity implements Player.Listener {
         extBtn.setOnClickListener(v -> handOffExternal());
         extBtn.setVisibility(View.VISIBLE);
         tick();
+    }
+
+    /** ExoPlayer mit grossem, zeitbasiertem Puffer gegen Stream-Hänger. */
+    private ExoPlayer newPlayer() {
+        DefaultLoadControl lc = new DefaultLoadControl.Builder()
+                .setBufferDurationsMs(30_000, 120_000, 5_000, 10_000)
+                .setPrioritizeTimeOverSizeThresholds(true)
+                .build();
+        return new ExoPlayer.Builder(this).setLoadControl(lc).build();
     }
 
     private void tick() {
@@ -338,7 +348,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
                 .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
         DefaultMediaSourceFactory msf = new DefaultMediaSourceFactory(dsf);
         MediaItem mb = new MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build();
-        player = new ExoPlayer.Builder(this).build();
+        player = newPlayer();
         player.addListener(this);
         player.setMediaSource(msf.createMediaSource(mb));
         player.setVideoSurfaceView(surface);
