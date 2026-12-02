@@ -69,6 +69,7 @@ public class SiteActivity extends Activity {
     private String nextUrl;
     private String currentLabel = "";
     private String lastTemplate; // Such-Template der aktuellen Site
+    private boolean forceVideos; // "Alle Videos"-Kachel: Modus explizit setzen
 
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -222,8 +223,11 @@ public class SiteActivity extends Activity {
                         : (r.finalUrl != null ? r.finalUrl : siteUrl));
                 statusView.setText(label + " | " + videos.size() + " Videos, " + cats.size() + " Kategorien"
                         + (ProxyVpnService.tunnelActive ? " | VPN" : ""));
-                // Modus automatisch: Kategorien wenn vorhanden und Videos-Modus leer
-                if (showCategories && cats.isEmpty() && searchTerms.isEmpty()) showCategories = false;
+                // Beim Reinzoomen (Kategorie/Suche/Weiter) direkt Videos zeigen,
+                // wenn vorhanden - nur der erste Seitenaufruf startet in Kategorien
+                if (forceVideos || (pushHistory && !videos.isEmpty())) showCategories = false;
+                else if (showCategories && cats.isEmpty() && searchTerms.isEmpty()) showCategories = false;
+                forceVideos = false;
                 adapter.notifyDataSetChanged();
             });
         }, "scrape").start();
@@ -301,6 +305,7 @@ public class SiteActivity extends Activity {
             }
             if (catOffset == cats.size()) { // "Alle Videos" am Ende
                 backStack.clear();
+                forceVideos = true;
                 load(siteUrl, siteTitle == null ? siteUrl : siteTitle, false);
                 return;
             }
