@@ -100,6 +100,7 @@ public class ProxyManager {
 
     public void setProtector(Protector p) { protector = p; }
     public void setVpnActive(boolean v) { vpnActive = v; }
+    public boolean isTunnelUsed() { return vpnActive && ProxyVpnService.relayPort > 0; }
 
     // ---------- oeffentliche API ----------
 

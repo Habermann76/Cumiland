@@ -59,6 +59,9 @@ public class SiteScraper {
             Pattern.CASE_INSENSITIVE | Pattern.DOTALL);
     private static final Pattern CAT_HINT = Pattern.compile(
             "(?i)(categor|tags?|genre|pornstar|model|channel|collection|playlist|album|/star|/pornstar|/model|/category|/tag|/genre|/channel)");
+    // Streng: Kategorie nur bei eigenem Pfad-Segment (slug "hot-model-video" zaehlt nicht)
+    private static final Pattern CAT_URL = Pattern.compile(
+            "(?i)/(channels?|categor\\w*|tags?|genres?|pornstars?|models?|stars?|collections?|playlists?|albums?|performers?|actresses?|studios?)/?");
     private static final Pattern NEXT_HINT = Pattern.compile(
             "(?i)(rel\\s*=\\s*[\"']next|>\\s*(next|weiter|›|»|››|>|&rsaquo;)\\s*<)");
     private static final Pattern FILE_EXT = Pattern.compile(
@@ -83,10 +86,22 @@ public class SiteScraper {
             r.error = "leere/zu kleine Antwort";
             return r;
         }
+        android.util.Log.i("Cumiland", "scrape " + pageUrl + " -> " + html.length() + "B"
+                + " via=" + (pm.isTunnelUsed() ? "relay" : "direct")
+                + " title=" + pageTitle(html));
         parse(html, pageUrl, r);
         r.ok = !r.videos.isEmpty() || !r.categories.isEmpty();
         if (!r.ok) r.error = "keine Eintraege gefunden (Site-Layout evtl. nicht unterstuetzt)";
         return r;
+    }
+
+    private static String pageTitle(String html) {
+        try {
+            java.util.regex.Matcher m = java.util.regex.Pattern
+                    .compile("<title[^>]*>(.*?)</title>", java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL)
+                    .matcher(html);
+            return m.find() ? m.group(1).replaceAll("\\s+", " ").trim() : "?";
+        } catch (Exception e) { return "?"; }
     }
 
     private static void parse(String html, String pageUrl, Result r) {
@@ -111,8 +126,11 @@ public class SiteScraper {
             try { abs = resolve(base, href); } catch (Exception e) { continue; }
             if (abs == null || !abs.toLowerCase().startsWith("http")) continue;
 
+            // Kategorie-URLs (channel/category/tag/...) sind NIE Videos,
+            // auch wenn die Kachel ein Bild hat (z.B. Channel-Icons)
+            boolean catUrl = CAT_URL.matcher(abs).find();
             boolean hasImg = IMG_TAG.matcher(inner).find();
-            if (hasImg) {
+            if (hasImg && !catUrl) {
                 // Video-Kandidat - title-Attribut des <a>-Tags priorisieren
                 String openTag = m.group(0);
                 int gt = openTag.indexOf('>');
@@ -123,8 +141,9 @@ public class SiteScraper {
                 Video v = extractVideo(inner, abs, pageUrl, aTitle);
                 if (v != null && !videos.containsKey(v.pageUrl)) videos.put(v.pageUrl, v);
             } else {
-                // Kategorie-Kandidat?
-                String text = cleanText(inner);
+                // Kategorie-Kandidat? (Tags aus inner entfernen - Karten
+                // enthalten <img>/<div>, sonst >60 Zeichen -> alles verworfen)
+                String text = cleanText(STRIP_TAGS.matcher(inner).replaceAll(" "));
                 if (text.isEmpty() || text.length() > 60) continue;
                 if (!CAT_HINT.matcher(abs).find() && !looksLikeCategory(text)) continue;
                 if (FILE_EXT.matcher(abs).find()) continue;

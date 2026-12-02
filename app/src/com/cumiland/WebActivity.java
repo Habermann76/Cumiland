@@ -71,6 +71,20 @@ public class WebActivity extends Activity {
                     } catch (Exception ignored) {}
                     return true;
                 }
+                // Hauptframe-Sprung auf fremde Domain = Ad-/Malvertising-Redirect
+                // (z.B. hello.-Seiten) -> blocken, Video-Seite bleibt stehen.
+                // Embed-Player sind iframes und werden hier nicht beruehrt.
+                if (request.isForMainFrame() && pageHost != null && !pageHost.isEmpty()) {
+                    String h = u.getHost();
+                    if (h != null) {
+                        String hl = h.toLowerCase(), pl = pageHost.toLowerCase();
+                        boolean same = hl.equals(pl) || hl.endsWith("." + pl) || pl.endsWith("." + hl);
+                        if (!same) {
+                            android.util.Log.i("Cumiland", "block ad-redirect -> " + u);
+                            return true;
+                        }
+                    }
+                }
                 return false;
             }
 
