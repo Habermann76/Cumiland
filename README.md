@@ -129,6 +129,23 @@ pro Verbindung werden bis zu 4 Proxies aus der aktiven Liste versucht
 - minSdk 26, targetSdk 34. `addAllowedApplication` nur API 29+; darunter
   wird alles getunnelt (Fallback).
 
+## Spenden / Donate
+
+Cumiland ist **Donationware** - Alpha-Status, die Arbeit geht weiter.
+Gebaut in der Freizeit zwischen Kaffee, Zigaretten und L-Theanin.
+
+> Kleiner Nebenbei-Beitrag zur "sanften Handentspannung" - und gegen
+> den Mythos, man muesse 5x pro Woche "abspritzen", um Hoden- oder
+> Prostatakrebs vorzubeugen. Nicht noetig. Lieber an diesem Projekt
+> basteln.
+
+**[![Ko-fi](https://ko-fi.com/img/githubbutton_sm.svg)](https://ko-fi.com/Habermann76)**
+
+![Ko-fi QR Code](assets/kofi-qr.png)
+
+Freiwillig, kein Abo-Zwang: Kaffee, einSnack oder ein gruenes Haerchen
+- beides hilft, die naechste Version zu finanzieren. Danke!
+
 ## Danksagung
 
 - Site-Liste + Idee: [dobbelina/repository.dobbelina](https://github.com/dobbelina/repository.dobbelina)
