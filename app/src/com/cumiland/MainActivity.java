@@ -46,6 +46,7 @@ public class MainActivity extends Activity {
     private static final int C_ROW_FOCUS = Color.argb(130, 80, 80, 110);
 
     private ListView list;
+    private EditText searchField;
     private TextView statusView;
     private final List<Site> all = new ArrayList<>();
     private final List<Site> shown = new ArrayList<>();
@@ -122,7 +123,8 @@ public class MainActivity extends Activity {
         root.addView(statusView);
 
         EditText search = new EditText(this);
-        search.setHint("Suchen ... (OK = alle Sites)");
+        searchField = search;
+        search.setHint("Suchen ... (OK = alle Sites, BACK = leeren)");
         // Single-Line + IME_ACTION_SEARCH: sonst frisst ENTER den
         // Umbruch statt die globale Suche zu starten (MultiLine-Falle)
         search.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
@@ -886,6 +888,26 @@ public class MainActivity extends Activity {
     private boolean isVpnRunning() {
         // Heuristik: Service ist startssticky; Icon-Status reicht fuer MVP
         return vpnRunning;
+    }
+
+    /** TV: BACK im Suchfeld = Text loeschen + Fokus zur Liste,
+     *  sonst bleibt die gefilterte Ein-Eintrag-Liste eine Sackgasse. */
+    @Override
+    public boolean onKeyDown(int keyCode, KeyEvent event) {
+        if (keyCode == KeyEvent.KEYCODE_BACK
+                && event.getAction() == KeyEvent.ACTION_DOWN
+                && searchField != null) {
+            if (searchField.getText().length() > 0) {
+                searchField.setText("");
+                list.requestFocus();
+                return true;
+            }
+            if (searchField.isFocused()) {
+                list.requestFocus();
+                return true;
+            }
+        }
+        return super.onKeyDown(keyCode, event);
     }
 
     @Override
