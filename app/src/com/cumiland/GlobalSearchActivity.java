@@ -28,15 +28,18 @@ import java.io.InputStream;
 import java.net.URL;
 import java.security.MessageDigest;
 import java.util.ArrayList;
+import java.util.LinkedHashSet;
 import java.util.List;
+import java.util.Set;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 import java.util.concurrent.atomic.AtomicInteger;
 
 /**
- * Globale Suche: ein Begriff -> parallele Suche auf (fast) allen Sites,
- * Ergebnis gruppiert pro Anbieter mit kurzer Vorschau (Thumb + Titel).
- * Tippen = direkt in den Player (StreamResolver), lang = Fav.
+ * Globale Suche: ein Begriff -> parallele Suche auf allen Sites.
+ * Ergebnisse gruppiert pro Anbieter: "Name - N Treffer" + wenige
+ * Thumbnail-Vorschauen. Die Site-Suche selbst deckt Titel UND
+ * Beschreibung ab (je nach Site-Index).
  */
 public class GlobalSearchActivity extends Activity {
 
@@ -45,6 +48,13 @@ public class GlobalSearchActivity extends Activity {
     private static final int C_TEXT = Color.rgb(220, 220, 230);
     private static final int C_ACCENT = Color.rgb(255, 105, 180);
 
+    /** Beliebte Begriffe als Vorschlaege (ergänzt um UserStore-Terms). */
+    private static final String[] POPULAR = {
+            "milf", "teen", "anal", "asian", "latina", "big tits", "blowjob",
+            "massage", "asmr", "lesbian", "pov", "creampie", "bbc", "squirt",
+            "hentai", "cartoon", "massage", "compilation", "interracial"
+    };
+
     private static final LruCache<String, Bitmap> MEM_CACHE = new LruCache<String, Bitmap>(24 * 1024 * 1024) {
         @Override protected int sizeOf(String k, Bitmap v) { return v.getByteCount(); }
     };
@@ -52,6 +62,7 @@ public class GlobalSearchActivity extends Activity {
 
     private EditText query;
     private TextView status;
+    private LinearLayout suggRow;
     private LinearLayout results;
     private ScrollView scroll;
     private ProxyManager pm;
@@ -60,6 +71,8 @@ public class GlobalSearchActivity extends Activity {
 
     private static class SiteHit {
         Site site;
+        int count;                 // Videos auf erster Trefferseite
+        boolean more;              // nextUrl vorhanden -> mehr Seiten
         List<SiteScraper.Video> vids = new ArrayList<>();
     }
 
@@ -84,7 +97,7 @@ public class GlobalSearchActivity extends Activity {
         LinearLayout row = new LinearLayout(this);
         row.setOrientation(LinearLayout.HORIZONTAL);
         query = new EditText(this);
-        query.setHint("Suchbegriff ...");
+        query.setHint("Suchbegriff (Titel + Beschreibung) ...");
         query.setTextColor(Color.WHITE);
         query.setHintTextColor(Color.GRAY);
         query.setSingleLine(true);
@@ -99,6 +112,14 @@ public class GlobalSearchActivity extends Activity {
         row.addView(go, gp);
         styleBtn(go);
         root.addView(row);
+
+        // Vorschlags-Leiste (HorizontalScroll)
+        HorizontalScrollView hsv = new HorizontalScrollView(this);
+        hsv.setHorizontalScrollBarEnabled(false);
+        suggRow = new LinearLayout(this);
+        suggRow.setOrientation(LinearLayout.HORIZONTAL);
+        hsv.addView(suggRow);
+        root.addView(hsv);
 
         status = new TextView(this);
         status.setTextColor(Color.LTGRAY);
@@ -116,15 +137,56 @@ public class GlobalSearchActivity extends Activity {
 
         setContentView(root);
 
-        // Query aus Intent?
+        query.addTextChangedListener(new android.text.TextWatcher() {
+            @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            @Override public void onTextChanged(CharSequence s, int a, int b, int c) { updateSuggestions(s.toString()); }
+            @Override public void afterTextChanged(android.text.Editable s) {}
+        });
+        query.setOnEditorActionListener((v, actionId, event) -> { startSearch(); return true; });
+        updateSuggestions("");
+
         String q = getIntent().getStringExtra("q");
         if (q != null && !q.isEmpty()) { query.setText(q); startSearch(); }
     }
 
     private void styleBtn(Button b) {
         b.setTextColor(Color.WHITE);
+        b.setTextSize(14);
         b.setOnFocusChangeListener((v, has) ->
                 v.setBackgroundColor(has ? Color.argb(130, 80, 80, 110) : Color.rgb(45, 45, 58)));
+    }
+
+    /** Vorschlaege: User-Suchbegriffe + Popular-Liste, gefiltert nach Prefix. */
+    private void updateSuggestions(String typed) {
+        suggRow.removeAllViews();
+        String p = typed.trim().toLowerCase();
+        Set<String> terms = new LinkedHashSet<>();
+        for (String t : UserStore.getSearchTerms(this)) if (!t.isEmpty()) terms.add(t.toLowerCase());
+        for (String t : POPULAR) terms.add(t);
+        int shown = 0;
+        int dens = (int) getResources().getDisplayMetrics().density;
+        for (String t : terms) {
+            if (shown >= 14) break;
+            if (!p.isEmpty() && !t.contains(p)) continue;
+            Button chip = new Button(this);
+            chip.setText(t);
+            chip.setTextSize(13);
+            chip.setPadding(14 * dens, 4 * dens, 14 * dens, 4 * dens);
+            chip.setOnClickListener(v -> { query.setText(t); startSearch(); });
+            styleBtn(chip);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+            lp.rightMargin = 8 * dens;
+            suggRow.addView(chip, lp);
+            shown++;
+        }
+        if (shown == 0) {
+            TextView none = new TextView(this);
+            none.setText("(keine Vorschlaege)");
+            none.setTextColor(Color.GRAY);
+            none.setTextSize(12);
+            suggRow.addView(none);
+        }
     }
 
     // ---------- Suche ----------
@@ -154,7 +216,7 @@ public class GlobalSearchActivity extends Activity {
         if (running) return;
         running = true;
         results.removeAllViews();
-        status.setText("suche ...");
+        status.setText("suche \"" + term + "\" auf allen Sites ...");
 
         final List<Site> sites = loadSites();
         final List<SiteHit> hits = java.util.Collections.synchronizedList(new ArrayList<SiteHit>());
@@ -171,15 +233,17 @@ public class GlobalSearchActivity extends Activity {
                     if (r.ok && !r.videos.isEmpty()) {
                         SiteHit h = new SiteHit();
                         h.site = s;
-                        h.vids.addAll(r.videos.subList(0, Math.min(6, r.videos.size())));
+                        h.count = r.videos.size();
+                        h.more = r.nextUrl != null;
+                        h.vids.addAll(r.videos.subList(0, Math.min(4, r.videos.size())));
                         hits.add(h);
                     }
                 } catch (Exception ignored) {}
                 int d = done.incrementAndGet();
                 if (d % 10 == 0 || d == total) {
                     final int dd = d;
-                    ui.post(() -> status.setText("durchsuche Sites ... " + dd + "/" + total
-                            + " (" + hits.size() + " Treffer)"));
+                    ui.post(() -> status.setText("durchsuche ... " + dd + "/" + total
+                            + " (" + hits.size() + " Seiten mit Treffern)"));
                 }
             });
         }
@@ -195,24 +259,27 @@ public class GlobalSearchActivity extends Activity {
 
     private void renderResults(String term, List<SiteHit> hits) {
         results.removeAllViews();
+        // Sortieren: die Seiten mit den meisten Treffern zuerst
+        hits.sort((a, b) -> Integer.compare(b.count, a.count));
         int totalVids = 0;
-        for (SiteHit h : hits) totalVids += h.vids.size();
+        for (SiteHit h : hits) totalVids += h.count;
         status.setText(hits.isEmpty()
                 ? "Keine Treffer fuer \"" + term + "\""
-                : totalVids + " Videos auf " + hits.size() + " Seiten - tippen = abspielen, halten = Fav");
+                : "\"" + term + "\": " + totalVids + "+ Treffer auf " + hits.size()
+                        + " Seiten - tippen = abspielen, halten = Fav");
 
         int dens = (int) getResources().getDisplayMetrics().density;
         for (SiteHit h : hits) {
-            // Site-Header
+            // Header: Anbietername - Anzahl
             TextView hd = new TextView(this);
-            hd.setText(h.site.title + " (" + h.vids.size() + ")");
+            hd.setText(h.site.title + "  -  " + h.count + (h.more ? "+" : "") + " Treffer");
             hd.setTextColor(C_ACCENT);
             hd.setTextSize(16);
             hd.setTypeface(null, android.graphics.Typeface.BOLD);
-            hd.setPadding(0, 18 * dens, 0, 6 * dens);
+            hd.setPadding(0, 16 * dens, 0, 6 * dens);
             results.addView(hd);
 
-            // Horizontale Vorschau-Reihe
+            // Vorschau-Reihe (max. 4 Daumen)
             HorizontalScrollView hsv = new HorizontalScrollView(this);
             hsv.setHorizontalScrollBarEnabled(false);
             LinearLayout row = new LinearLayout(this);
@@ -226,7 +293,7 @@ public class GlobalSearchActivity extends Activity {
                 ImageView iv = new ImageView(this);
                 iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
                 iv.setBackgroundColor(C_PANEL);
-                int w = 200 * dens, hh = 112 * dens;
+                int w = 220 * dens, hh = 124 * dens;
                 cell.addView(iv, new LinearLayout.LayoutParams(w, hh));
 
                 TextView tt = new TextView(this);
@@ -242,11 +309,10 @@ public class GlobalSearchActivity extends Activity {
                 loadThumb(iv, v.thumbUrl);
 
                 final SiteScraper.Video fv = v;
-                final Site fs = h.site;
                 cell.setOnClickListener(x -> {
                     Intent i = new Intent(this, PlayerActivity.class);
                     i.putExtra("url", fv.pageUrl);
-                    i.putExtra("title", fv.title + " @ " + fs.title);
+                    i.putExtra("title", fv.title + " @ " + h.site.title);
                     startActivity(i);
                 });
                 cell.setOnLongClickListener(x -> {
@@ -318,5 +384,4 @@ public class GlobalSearchActivity extends Activity {
         try (FileOutputStream fos = new FileOutputStream(f)) { bmp.compress(Bitmap.CompressFormat.JPEG, 80, fos); }
         catch (Exception ignored) {}
     }
-
 }

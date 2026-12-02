@@ -117,7 +117,7 @@ public class MainActivity extends Activity {
         root.addView(statusView);
 
         EditText search = new EditText(this);
-        search.setHint("Suchen ...");
+        search.setHint("Suchen ... (OK = alle Sites)");
         search.setTextColor(Color.WHITE);
         search.setHintTextColor(Color.GRAY);
         search.setOnFocusChangeListener((v, has) ->
@@ -209,6 +209,29 @@ public class MainActivity extends Activity {
             @Override public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
             @Override public void onTextChanged(CharSequence s, int a, int b, int c) { applyFilter(s.toString()); }
             @Override public void afterTextChanged(Editable s) {}
+        });
+        // OK/Enter = globale Suche ueber alle Sites (Titel/Description via Site-Suche)
+        et.setOnEditorActionListener((v, actionId, event) -> {
+            String q = et.getText().toString().trim();
+            if (q.isEmpty()) return false;
+            Intent i = new Intent(this, GlobalSearchActivity.class);
+            i.putExtra("q", q);
+            startActivity(i);
+            return true;
+        });
+        et.setOnKeyListener((v, keyCode, event) -> {
+            if (event.getAction() == android.view.KeyEvent.ACTION_DOWN
+                    && (keyCode == android.view.KeyEvent.KEYCODE_ENTER
+                        || keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER)) {
+                String q = et.getText().toString().trim();
+                if (!q.isEmpty()) {
+                    Intent i = new Intent(this, GlobalSearchActivity.class);
+                    i.putExtra("q", q);
+                    startActivity(i);
+                    return true;
+                }
+            }
+            return false;
         });
     }
 
@@ -458,7 +481,6 @@ public class MainActivity extends Activity {
                 "Eigene Proxies ...",
                 "Externer Player ...",
                 "Sites-URL ...",
-                "Globale Suche ...",
                 "Suchbegriffe ..."
         };
         new AlertDialog.Builder(this)
@@ -478,8 +500,7 @@ public class MainActivity extends Activity {
                         case 3: editProxies(); break;
                         case 4: pickExternalPlayer(); break;
                         case 5: editSitesUrl(); break;
-                        case 6: startActivity(new Intent(this, GlobalSearchActivity.class)); break;
-                        case 7: editSearchTerms(); break;
+                        case 6: editSearchTerms(); break;
                     }
                 })
                 .show();
