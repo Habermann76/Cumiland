@@ -162,31 +162,64 @@ public class SiteScraper {
     private static final Pattern SEARCH_NAME = Pattern.compile(
             "(?i)^(q|s|query|search|keyword|term|keywords|text|word)$");
 
-    /** Findet die Such-URL der Site aus einem <form>-Tag -> Template mit {q}. */
+    private static final Pattern INPUT_TAG = Pattern.compile(
+            "<input\\b[^>]*>", Pattern.CASE_INSENSITIVE);
+    private static final Pattern FORM_METHOD = Pattern.compile(
+            "method\\s*=\\s*[\"']?([^\"'\\s>]+)", Pattern.CASE_INSENSITIVE);
+
+    private static String attr(String tag, String name) {
+        Matcher m = Pattern.compile(name + "\\s*=\\s*[\"']([^\"']*)[\"']", Pattern.CASE_INSENSITIVE).matcher(tag);
+        return m.find() ? m.group(1) : null;
+    }
+
+    /** Findet die Such-URL der Site aus einem <form>-Tag -> Template mit {q}.
+     *  Beruecksichtigt hidden-Inputs (z.B. mode=search), sonst landen
+     *  Suchanfragen auf einer generischen Landingpage. */
     private static String detectSearchTemplate(String html, String base) {
         Matcher fm = FORM_TAG.matcher(html);
         while (fm.find()) {
             String form = fm.group(0);
             String inner = fm.group(1);
-            Matcher im = INPUT_NAME.matcher(inner);
-            while (im.find()) {
-                String name = im.group(1);
-                if (!SEARCH_NAME.matcher(name).matches()) continue;
-                String action = "";
-                Matcher am = FORM_ACTION.matcher(form);
-                if (am.find()) action = am.group(1);
-                if (action.isEmpty() || action.startsWith("#") || action.toLowerCase().startsWith("javascript")) {
-                    action = base;
-                }
-                String abs;
-                try { abs = resolve(base, action); } catch (Exception e) { continue; }
-                if (abs == null) continue;
-                // Parameter anhängen
-                String sep = abs.contains("?") ? "&" : "?";
-                String templ = abs + sep + name + "={q}";
-                // sicherstellen dass es eine http-URL ist
-                if (templ.toLowerCase().startsWith("http")) return templ;
+
+            // Nur GET-Formulare (POST Such-Requests koennen wir nicht senden)
+            Matcher mm = FORM_METHOD.matcher(form);
+            String method = mm.find() ? mm.group(1) : "get";
+            if (!method.equalsIgnoreCase("get")) continue;
+
+            String action = "";
+            Matcher am = FORM_ACTION.matcher(form);
+            if (am.find()) action = am.group(1);
+            if (action.isEmpty() || action.startsWith("#") || action.toLowerCase().startsWith("javascript")) {
+                action = base;
             }
+            String abs;
+            try { abs = resolve(base, action); } catch (Exception e) { continue; }
+            if (abs == null || !abs.toLowerCase().startsWith("http")) continue;
+
+            // Inputs sammeln: Search-Feld -> {q}, hidden/andere mit Wert -> name=value
+            String searchName = null;
+            List<String> params = new ArrayList<>();
+            Matcher im = INPUT_TAG.matcher(inner);
+            while (im.find()) {
+                String tag = im.group();
+                String name = attr(tag, "name");
+                if (name == null || name.isEmpty()) continue;
+                String type = attr(tag, "type");
+                if (type != null && (type.equalsIgnoreCase("submit") || type.equalsIgnoreCase("button")
+                        || type.equalsIgnoreCase("image") || type.equalsIgnoreCase("reset"))) continue;
+                String value = attr(tag, "value");
+                if (searchName == null && SEARCH_NAME.matcher(name).matches()) {
+                    searchName = name;
+                } else if (value != null && !value.isEmpty()) {
+                    params.add(name + "=" + value);
+                }
+            }
+            if (searchName == null) continue;
+            params.add(searchName + "={q}");
+
+            String sep = abs.contains("?") ? "&" : "?";
+            String templ = abs + sep + String.join("&", params);
+            if (templ.toLowerCase().startsWith("http")) return templ;
         }
         return null;
     }
