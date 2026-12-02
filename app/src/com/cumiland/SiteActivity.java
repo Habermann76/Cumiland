@@ -83,6 +83,7 @@ public class SiteActivity extends Activity {
     private static final int REQ_OVPN = 45;
     private OvpnManager ovpn;
     private int autoAttempts;
+    private boolean autoTriedDirect;
     private boolean autoRunning;
     private ScrapeJob lastJob;
     private String lastLabel, lastHistUrl;
@@ -282,6 +283,7 @@ public class SiteActivity extends Activity {
                     return;
                 }
                 autoAttempts = 0;
+                autoTriedDirect = false;
                 cats.clear(); cats.addAll(r.categories);
                 videos.clear(); videos.addAll(r.videos);
                 nextUrl = r.nextUrl;
@@ -326,6 +328,17 @@ public class SiteActivity extends Activity {
         autoAttempts++;
         statusView.setText("Auto-" + AutoGeo.modeLabel(mode) + ": Teste Ausweg "
                 + autoAttempts + " fuer " + AutoGeo.countryLabel(AutoGeo.getCountry(this)) + " ...");
+        // Erster Ausweg immer: direkt ohne Proxy/Tunnel - die private
+        // IP passiert Cloudflare & Co., Datacenter-Exits oft nicht.
+        if (ProxyVpnService.tunnelActive && !autoTriedDirect) {
+            autoTriedDirect = true;
+            statusView.setText("Auto: direkter Versuch ohne Proxy ...");
+            Intent i = new Intent(this, ProxyVpnService.class);
+            i.setAction(ProxyVpnService.ACTION_STOP);
+            startService(i);
+            ui.postDelayed(this::retryLast, 1500);
+            return true;
+        }
         if (AutoGeo.MODE_PROXY.equals(mode)) runAutoProxy();
         else runAutoVpn();
         return true;
