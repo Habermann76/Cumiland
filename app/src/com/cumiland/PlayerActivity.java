@@ -190,7 +190,8 @@ public class PlayerActivity extends Activity implements Player.Listener {
         List<Boolean> isEmbed = new ArrayList<>();
         for (String u : r.streams) {
             String kind = u.toLowerCase().contains(".m3u8") ? "HLS" : "MP4";
-            labels.add(kind + "  ·  " + hostOf(u));
+            String q = qualityOf(u);
+            labels.add(kind + (q.isEmpty() ? "" : " " + q) + "  ·  " + hostOf(u));
             urls.add(u); isEmbed.add(false);
         }
         for (String u : r.embeds) {
@@ -220,6 +221,16 @@ public class PlayerActivity extends Activity implements Player.Listener {
     private static String hostOf(String u) {
         try { return new java.net.URL(u).getHost(); }
         catch (Exception e) { return u; }
+    }
+
+    /** Aufloesung/Qualitaet aus der URL erraten (1080p, HD, ...). */
+    private static String qualityOf(String u) {
+        java.util.regex.Matcher m = java.util.regex.Pattern
+                .compile("(?i)(2160p|1440p|1080p|720p|576p|480p|360p|240p|4k|8k|uhd|fhd)")
+                .matcher(u);
+        if (m.find()) return m.group(1).toUpperCase();
+        if (u.toLowerCase().matches(".*[-_.](hd|hq|high|full)[-_.].*")) return "HD";
+        return "";
     }
 
     private void play(String url) {

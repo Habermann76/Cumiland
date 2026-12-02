@@ -768,7 +768,7 @@ public class SiteActivity extends Activity {
                 iv.setImageBitmap(cached);
             } else {
                 iv.setImageDrawable(null);
-                loadThumb(iv, v.thumbUrl);
+                loadThumb(iv, v.thumbUrl, siteUrl);
             }
             final String vtitle = v.title;
             cell.setOnFocusChangeListener((vw, has) -> {
@@ -778,7 +778,7 @@ public class SiteActivity extends Activity {
             return cell;
         }
 
-        private void loadThumb(final ImageView iv, final String url) {
+        private void loadThumb(final ImageView iv, final String url, final String referer) {
             if (url == null || url.isEmpty()) return;
             final String key = url;
             IMG_POOL.execute(() -> {
@@ -786,12 +786,16 @@ public class SiteActivity extends Activity {
                 if (bmp == null) bmp = diskGet(key);
                 if (bmp == null) {
                     try {
-                        // Thumbnails direkt holen (kein Proxy noetig - ueblicher CDN-Traffic)
+                        // Thumbnails direkt holen - mit Browser-Headern, viele
+                        // Tube-CDNs verlangen Referer/UA (sonst 403)
                         URL u = new URL(key);
                         java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
                         c.setConnectTimeout(8000);
                         c.setReadTimeout(10000);
                         c.setInstanceFollowRedirects(true);
+                        c.setRequestProperty("User-Agent",
+                                "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+                        if (referer != null) c.setRequestProperty("Referer", referer);
                         InputStream in = c.getInputStream();
                         bmp = BitmapFactory.decodeStream(in);
                         in.close();
@@ -799,8 +803,12 @@ public class SiteActivity extends Activity {
                         if (bmp != null) {
                             MEM_CACHE.put(key, bmp);
                             diskPut(key, bmp);
+                        } else {
+                            android.util.Log.w("Cumiland", "thumb leer: " + key);
                         }
-                    } catch (Exception ignored) {}
+                    } catch (Exception e) {
+                        android.util.Log.w("Cumiland", "thumb fail (" + e.getMessage() + "): " + key);
+                    }
                 }
                 if (bmp != null) {
                     final Bitmap fb = bmp;

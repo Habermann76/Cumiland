@@ -147,7 +147,12 @@ public class StreamResolver {
         // Signatur-/Token-Parameter = protected CDN-URL (3movs: v-acctoken, trendyporn: md5+expires)
         if (l.matches(".*[?&](v-acctoken|token|auth|sig|signature|expires|md5|e|h|policy|key)=[^&]*.*")) s += 4;
         // HQ bevorzugen: _lq/_sd/_preview/preview/screen/low sind Ableger
-        if (l.matches(".*(_lq|_sd|_ld|preview|thumb|screen|mobile|low).*")) s -= 3;
+        if (l.matches(".*(_lq|_sd|_ld|preview|thumb|screen|mobile|low|sprite|teaser|trailer).*")) s -= 3;
+        // Host-Bildserver (images./thumbs./static.) sind fast immer Previews
+        String host = "";
+        try { host = new java.net.URL(u).getHost().toLowerCase(); } catch (Exception ignored) {}
+        if (host.matches(".*(image|images|img|thumb|static|poster|sprite|banner|logo|ads?).*")) s -= 4;
+        if (host.matches(".*(video|cdn|stream|media|vdo|play).*")) s += 1;
         // m3u8/HLS ist stream-faehiger als progressives mp4
         if (l.contains(".m3u8")) s += 1;
         return s;
@@ -157,12 +162,15 @@ public class StreamResolver {
         return u != null && u.matches("(?i)https?://.*\\.(mp4|m3u8|webm)/?(\\?.*)?$");
     }
 
-    /** Thumbnail-Trick: /xyz.mp4/..mp4-3b.jpg oder .jpg-Endung rausfiltern. */
+    /** Thumbnail-Trick: /xyz.mp4/..mp4-3b.jpg, .jpg-Endung,
+     *  /thumbs//preview/-Pfade und .mp4/-als-Verzeichnis rausfiltern. */
     private static boolean looksPlayable(String u) {
         String l = u.toLowerCase();
         String path = l.split("\\?", 2)[0];   // Query weg fuer Pfad-Checks
-        if (path.matches(".*\\.mp4/.+")) return false; // Thumb-Pfad-Muster (.mp4/<mehr>)
+        if (path.matches(".*\\.mp4/.+")) return false;          // Thumb-Pfad-Muster (.mp4/<mehr>)
+        if (path.matches(".*\\.(mp4|webm|m3u8)/$")) return false; // .mp4/ als "Verzeichnis" = Preview-Clip
         if (path.matches(".*\\.(jpg|jpeg|png|gif|webp)$")) return false;
+        if (path.matches(".*/(thumbs?|preview|sprite|poster|teaser|trailer|sample)s?/.*")) return false;
         return true;
     }
 
