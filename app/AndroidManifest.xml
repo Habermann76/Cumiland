@@ -53,6 +53,11 @@
             android:configChanges="orientation|screenSize|keyboardHidden" />
 
         <activity
+            android:name=".WebScrapeActivity"
+            android:exported="false"
+            android:configChanges="orientation|screenSize|keyboardHidden" />
+
+        <activity
             android:name=".GlobalSearchActivity"
             android:exported="false"
             android:configChanges="orientation|screenSize|keyboardHidden" />

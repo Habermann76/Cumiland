@@ -82,6 +82,7 @@ public class SiteActivity extends Activity {
     // ---------- Auto-Modus (Geo-Block -> Proxy/VPN) ----------
     private static final int REQ_VPN = 44;
     private static final int REQ_OVPN = 45;
+    private static final int REQ_WEBSCRAPE = 46;
     private OvpnManager ovpn;
     private int autoAttempts;
     private boolean autoTriedDirect;
@@ -279,46 +280,57 @@ public class SiteActivity extends Activity {
                     pendingMode = null;
                     if (maybeAuto(r.error)) return; // Auto-Modus laeuft
                     UserStore.noteScrapeResult(this, siteId, 0, 0, r.error);
-                    statusView.setText("Fehler: " + r.error);
-                    Toast.makeText(this, "Scrape fehlgeschlagen: " + r.error, Toast.LENGTH_LONG).show();
-                    // Scraper kommt nicht weiter (JS/CF-Schutz/Exotik):
-                    // Seite trotzdem im WebView oeffnen - loest sich oft selbst
-                    ui.postDelayed(() -> offerWebView(r.error), 600);
+                    statusView.setText("Fehler: " + r.error
+                            + " - Auto Web-Scrape laeuft (oeffnet Seite im Hintergrund) ...");
+                    Toast.makeText(this, "Auto Web-Scrape: Seite wird im Hintergrund"
+                            + " geladen und ausgelesen ...", Toast.LENGTH_LONG).show();
+                    // Automatisch WebView-Scrape (loest JS/CF/layout-Probleme),
+                    // bei Misserfolg danach das WebView-Angebot
+                    // historyUrl = Ziel-URL des Jobs (Kategorie/Suche/Seite)
+                    String target = historyUrl != null ? historyUrl : currentUrl();
+                    startWebScrape(target, label, pushHistory, historyUrl);
                     return;
                 }
-                autoAttempts = 0;
-                autoTriedDirect = false;
-                cats.clear(); cats.addAll(r.categories);
-                videos.clear(); videos.addAll(r.videos);
-                nextUrl = r.nextUrl;
-                currentLabel = label;
-                if (r.searchTemplate != null) {
-                    lastTemplate = r.searchTemplate;
-                    // Template global cachen - die Global-Suche nutzt es ohne
-                    // erst die Homepage erneut scrapen zu muessen
-                    getSharedPreferences("cumiland", MODE_PRIVATE).edit()
-                            .putString("stpl_" + siteUrl, r.searchTemplate).apply();
-                }
-                // Beim Reinzoomen (Kategorie/Suche/Weiter) direkt Videos zeigen,
-                // wenn vorhanden - nur der erste Seitenaufruf startet in Kategorien
-                if (forceVideos || (pushHistory && !videos.isEmpty())) showCategories = false;
-                else if (showCategories && cats.isEmpty() && searchTerms.isEmpty()) showCategories = false;
-                forceVideos = false;
-                // BACK-Restore: Modus der Zielseite uebernehmen
-                if (pendingMode != null) { showCategories = pendingMode; pendingMode = null; }
-                if (pushHistory) backStack.add(new HistEntry(
-                        historyUrl != null ? historyUrl
-                                : (r.finalUrl != null ? r.finalUrl : siteUrl),
-                        label, showCategories));
-                String shown = historyUrl != null ? historyUrl
-                        : (r.finalUrl != null ? r.finalUrl : siteUrl);
-                UserStore.noteScrapeResult(this, siteId, videos.size(), cats.size(), null);
-                statusView.setText(label + " | " + videos.size() + " Videos, " + cats.size() + " Kategorien"
-                        + (ProxyVpnService.tunnelActive ? " | VPN" : "")
-                        + "\n" + shown);
-                adapter.notifyDataSetChanged();
+                applyResult(r, label, pushHistory, historyUrl);
             });
         }, "scrape").start();
+    }
+
+    /** Scrape-Ergebnis (HTML- oder WebView-Scrape) in die Ansicht uebernehmen. */
+    private void applyResult(SiteScraper.Result r, String label,
+                             boolean pushHistory, String historyUrl) {
+        autoAttempts = 0;
+        autoTriedDirect = false;
+        cats.clear(); cats.addAll(r.categories);
+        videos.clear(); videos.addAll(r.videos);
+        nextUrl = r.nextUrl;
+        currentLabel = label;
+        if (r.searchTemplate != null) {
+            lastTemplate = r.searchTemplate;
+            // Template global cachen - die Global-Suche nutzt es ohne
+            // erst die Homepage erneut scrapen zu muessen
+            getSharedPreferences("cumiland", MODE_PRIVATE).edit()
+                    .putString("stpl_" + siteUrl, r.searchTemplate).apply();
+        }
+        // Beim Reinzoomen (Kategorie/Suche/Weiter) direkt Videos zeigen,
+        // wenn vorhanden - nur der erste Seitenaufruf startet in Kategorien
+        if (forceVideos || (pushHistory && !videos.isEmpty())) showCategories = false;
+        else if (showCategories && cats.isEmpty() && searchTerms.isEmpty()) showCategories = false;
+        forceVideos = false;
+        // BACK-Restore: Modus der Zielseite uebernehmen
+        if (pendingMode != null) { showCategories = pendingMode; pendingMode = null; }
+        if (pushHistory) backStack.add(new HistEntry(
+                historyUrl != null ? historyUrl
+                        : (r.finalUrl != null ? r.finalUrl : siteUrl),
+                label, showCategories));
+        String shown = historyUrl != null ? historyUrl
+                : (r.finalUrl != null ? r.finalUrl : siteUrl);
+        UserStore.noteScrapeResult(this, siteId, videos.size(), cats.size(), null);
+        statusView.setText(label + " | " + videos.size() + " Videos, " + cats.size() + " Kategorien"
+                + (ProxyVpnService.tunnelActive ? " | VPN" : "")
+                + (r.error == null ? "" : " | Auto Web-Scrape")
+                + "\n" + shown);
+        adapter.notifyDataSetChanged();
     }
 
     // ---------- Auto-Modus (Geo-Block -> Proxy/VPN) ----------
@@ -532,6 +544,17 @@ public class SiteActivity extends Activity {
                 pendingAutoAfterVpn = null;
                 autoFailed("VPN-Freigabe abgelehnt");
             }
+        } else if (requestCode == REQ_WEBSCRAPE) {
+            if (resultCode == RESULT_OK && data != null) {
+                String json = data.getStringExtra(WebScrapeActivity.RESULT_ITEMS);
+                SiteScraper.Result r = parseWebScrape(json);
+                if (r != null && (!r.videos.isEmpty() || !r.categories.isEmpty())) {
+                    applyResult(r, wsLabel, wsPush, wsHistUrl);
+                    return;
+                }
+            }
+            // Web-Scrape hat nichts geliefert -> klassisches WebView-Angebot
+            offerWebView("Web-Scrape ohne Ergebnis");
         } else if (requestCode == REQ_OVPN && ovpn != null) {
             ovpn.onPermissionResult();
             if (resultCode == RESULT_OK && ovpnPendingUuid != null) {
@@ -615,6 +638,56 @@ public class SiteActivity extends Activity {
     private void loadMore() {
         if (nextUrl == null || loading) return;
         load(nextUrl, currentLabel + " (weiter)", true);
+    }
+
+    // ---------- Web-Scrape (WebView-basierter Fallback-Scraper) ----------
+
+    private String wsLabel;
+    private boolean wsPush;
+    private String wsHistUrl;
+
+    private void startWebScrape(String url, String label, boolean pushHistory, String historyUrl) {
+        wsLabel = label; wsPush = pushHistory; wsHistUrl = historyUrl;
+        Intent i = new Intent(this, WebScrapeActivity.class);
+        i.putExtra(WebScrapeActivity.EXTRA_URL, url);
+        i.putExtra(WebScrapeActivity.EXTRA_TITLE,
+                label == null || label.isEmpty() ? siteTitle : label);
+        try { startActivityForResult(i, REQ_WEBSCRAPE); }
+        catch (Exception e) {
+            statusView.setText("Fehler: Web-Scrape nicht startbar");
+            ui.postDelayed(() -> offerWebView("Web-Scrape nicht startbar"), 300);
+        }
+    }
+
+    /** WebScrapeActivity liefert {"v":[{u,t,s}],"c":[{u,t}]} als JSON. */
+    private SiteScraper.Result parseWebScrape(String json) {
+        if (json == null) return null;
+        try {
+            org.json.JSONObject j = new org.json.JSONObject(json);
+            SiteScraper.Result r = new SiteScraper.Result();
+            r.error = "webscrape"; // Statuszeile markiert die Quelle
+            org.json.JSONArray vs = j.optJSONArray("v");
+            if (vs != null) for (int i = 0; i < vs.length(); i++) {
+                org.json.JSONObject o = vs.getJSONObject(i);
+                SiteScraper.Video v = new SiteScraper.Video();
+                v.pageUrl = o.optString("u");
+                v.title = o.optString("t");
+                v.thumbUrl = o.optString("s");
+                if (v.pageUrl.startsWith("http") && !v.title.isEmpty()) r.videos.add(v);
+            }
+            org.json.JSONArray cs = j.optJSONArray("c");
+            if (cs != null) for (int i = 0; i < cs.length(); i++) {
+                org.json.JSONObject o = cs.getJSONObject(i);
+                SiteScraper.Category c = new SiteScraper.Category();
+                c.url = o.optString("u");
+                c.name = o.optString("t");
+                if (c.url.startsWith("http") && !c.name.isEmpty()) r.categories.add(c);
+            }
+            return r;
+        } catch (Exception e) {
+            android.util.Log.w("Cumiland", "webscrape parse: " + e);
+            return null;
+        }
     }
 
     /** Scrape-Fehler: Nutzer fragen, ob die Seite im WebView geöffnet wird. */
