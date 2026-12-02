@@ -410,7 +410,20 @@ public class SiteActivity extends Activity {
                 t.setText(" " + c.name + " ");
                 t.setTextColor(C_TEXT);
             }
+            // Expliziter Fokus-Style (Selector allein ist auf TV zu schwach)
+            t.setOnFocusChangeListener((v, has) -> {
+                v.setBackgroundColor(has ? C_BTN_FOCUS : C_PANEL);
+                ((TextView) v).setTextColor(has ? Color.BLACK : defaultCatColor(pos));
+            });
             return t;
+        }
+
+        private int defaultCatColor(int pos) {
+            int termCount = searchTerms.size();
+            int catOffset = pos - termCount;
+            if (pos < termCount) return Color.rgb(255, 200, 80);
+            if (catOffset == cats.size()) return Color.rgb(255, 105, 180);
+            return C_TEXT;
         }
 
         private View videoView(int pos, View convert) {
@@ -445,6 +458,8 @@ public class SiteActivity extends Activity {
                 iv.setBackgroundColor(C_BTN);
                 tt.setText("  Weiter laden ...  ");
                 tt.setTextColor(Color.rgb(255, 140, 0));
+                cell.setOnFocusChangeListener((vw, has) ->
+                        vw.setBackgroundColor(has ? C_BTN_FOCUS : C_PANEL));
                 return cell;
             }
             SiteScraper.Video v = videos.get(pos);
@@ -458,6 +473,8 @@ public class SiteActivity extends Activity {
                 iv.setImageDrawable(null);
                 loadThumb(iv, v.thumbUrl);
             }
+            cell.setOnFocusChangeListener((vw, has) ->
+                    vw.setBackgroundColor(has ? C_BTN_FOCUS : C_PANEL));
             return cell;
         }
 
