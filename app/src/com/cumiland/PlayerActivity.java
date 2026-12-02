@@ -57,7 +57,6 @@ public class PlayerActivity extends Activity implements Player.Listener {
     private LinearLayout controller;
     private TextView playBtn, timeTxt;
     private SeekBar seek;
-    private TextView extBtn;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Runnable hideCtl;
     private int depth; // Embed-Rekursion (Player-in-Player) begrenzen
@@ -109,21 +108,22 @@ public class PlayerActivity extends Activity implements Player.Listener {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         root.addView(loading, clp);
 
-        // Controller (Kodi-Style, unten rechts): Seekbar + Zeit,
-        // darunter vertikale Button-Liste - hoch/runter waehlt, OK drueckt
+        // Controller: Fortschrittsbalken oben, Symbol-Buttons darunter,
+        // alles am unteren Bildrand (volle Breite)
         controller = new LinearLayout(this);
         controller.setOrientation(LinearLayout.VERTICAL);
         controller.setBackgroundColor(0xDD101010);
-        controller.setPadding(16, 10, 16, 10);
+        controller.setPadding(16, 8, 16, 8);
         controller.setVisibility(View.GONE);
 
-        // Obere Zeile: Seekbar + Zeit
+        // Zeile 1: Play/Pause + Fortschrittsbalken + Zeit
         LinearLayout seekRow = new LinearLayout(this);
         seekRow.setOrientation(LinearLayout.HORIZONTAL);
         seekRow.setGravity(Gravity.CENTER_VERTICAL);
 
-        playBtn = ctlBtn("Play");
+        playBtn = ctlBtn("\u25B6"); // ▶
         playBtn.setOnClickListener(v -> togglePlay());
+        hnav(playBtn);
         seekRow.addView(playBtn);
 
         seek = new SeekBar(this);
@@ -131,9 +131,6 @@ public class PlayerActivity extends Activity implements Player.Listener {
         slp.leftMargin = 12;
         slp.rightMargin = 12;
         seek.setLayoutParams(slp);
-        // Seekbar IST fokussierbar: hoch/runter wechselt zwischen
-        // Fortschrittsbalken und den Steuertasten (Kodi-Style)
-        seek.setFocusable(true);
         seekRow.addView(seek);
 
         timeTxt = new TextView(this);
@@ -143,40 +140,60 @@ public class PlayerActivity extends Activity implements Player.Listener {
         seekRow.addView(timeTxt);
         controller.addView(seekRow);
 
-        // Transport-Buttons (fokussierbar -> D-Pad hoch/runter waehlt)
-        // Sinnvolle Gruppierung: Stopp, dann Zurueck-Block, Vor-Block, Extras
-        ctlBtn2("Stopp", this::stopPlayback);
-        ctlBtn2("10s zurueck", () -> seekBy(-10000));
-        ctlBtn2("30s zurueck", () -> seekBy(-30000));
-        ctlBtn2("10s vor", () -> seekBy(10000));
-        ctlBtn2("30s vor", () -> seekBy(30000));
-        ctlBtn2("Externer Player", this::handOffExternal);
-        ctlBtn2("Videoquelle", this::reopenChooser);
-        ctlBtn2("Schliessen", this::finish);
+        // Zeile 2: Symbol-Transport (quer) - Symbole statt Schrift
+        LinearLayout btnRow = new LinearLayout(this);
+        btnRow.setOrientation(LinearLayout.HORIZONTAL);
+        btnRow.setGravity(Gravity.CENTER);
+        int bw = (int) (86 * getResources().getDisplayMetrics().density);
+        btnRow.addView(symBtn("\u23EA", () -> seekBy(-30000)));  // ⏪ -30s
+        btnRow.addView(symBtn("\u25C0\u25C0", () -> seekBy(-10000))); // ◀◀ -10s
+        btnRow.addView(symBtn("\u25A0", this::stopPlayback));   // ■ Stopp
+        btnRow.addView(symBtn("\u25B6\u25B6", () -> seekBy(10000)));  // ▶▶ +10s
+        btnRow.addView(symBtn("\u23E9", () -> seekBy(30000)));  // ⏩ +30s
+        btnRow.addView(symBtn("\u21D7", this::handOffExternal)); // ↗ externer Player
+        btnRow.addView(symBtn("\u2630", this::reopenChooser));   // ☰ Videoquelle
+        btnRow.addView(symBtn("\u2715", this::finish));          // ✕ Schliessen
+        for (int i = 0; i < btnRow.getChildCount(); i++) {
+            View ch = btnRow.getChildAt(i);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(bw,
+                    (int) (52 * getResources().getDisplayMetrics().density));
+            lp.setMargins(6, 0, 6, 0);
+            ch.setLayoutParams(lp);
+        }
+        controller.addView(btnRow);
 
-        int cw = (int) (340 * getResources().getDisplayMetrics().density);
         FrameLayout.LayoutParams cup = new FrameLayout.LayoutParams(
-                cw, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
-        cup.bottomMargin = 24;
-        cup.rightMargin = 24;
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        cup.bottomMargin = 8;
         root.addView(controller, cup);
 
-        // Externer Player Button (oben rechts)
-        extBtn = new TextView(this);
-        extBtn.setText("EXT");
-        extBtn.setTextColor(Color.WHITE);
-        extBtn.setTextSize(14);
-        extBtn.setBackgroundColor(0x88000000);
-        extBtn.setPadding(24, 12, 24, 12);
-        extBtn.setFocusable(false); // darf keinen Tastaturfokus bekommen -
-        // sonst schnappt er sich den OK-Druck wenn die Steuerung ausblendet
-        extBtn.setVisibility(View.GONE);
-        FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
-        elp.topMargin = 30; elp.rightMargin = 30;
-        root.addView(extBtn, elp);
-
         setContentView(root);
+    }
+
+    /** Symbol-Button: fokussierbar, oranger Rahmen, gleiche Breite. */
+    private TextView symBtn(String symbol, Runnable action) {
+        TextView b = ctlBtn(symbol, action);
+        b.setTextSize(24);
+        hnav(b);
+        return b;
+    }
+
+    /** Links/rechts innerhalb der Button-Zeile fokussieren (statt spulen). */
+    private void hnav(final TextView b) {
+        b.setOnKeyListener((v, code, ev) -> {
+            if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
+            if (code != KeyEvent.KEYCODE_DPAD_LEFT && code != KeyEvent.KEYCODE_DPAD_RIGHT) return false;
+            ViewGroup row = (ViewGroup) v.getParent();
+            int dir = code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1;
+            for (int i = row.indexOfChild(v) + dir; i >= 0 && i < row.getChildCount(); i += dir) {
+                View sib = row.getChildAt(i);
+                if (sib.isFocusable() && sib.getVisibility() == View.VISIBLE) {
+                    sib.requestFocus();
+                    return true;
+                }
+            }
+            return true; // Ende der Zeile: Taste konsumieren
+        });
     }
 
     private void resolveAndPlay() {
@@ -312,8 +329,6 @@ public class PlayerActivity extends Activity implements Player.Listener {
             public void onStartTrackingTouch(SeekBar s) {}
             public void onStopTrackingTouch(SeekBar s) {}
         });
-        extBtn.setOnClickListener(v -> handOffExternal());
-        extBtn.setVisibility(View.VISIBLE);
         tick();
     }
 
@@ -336,7 +351,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
                 if (!seek.isPressed()) seek.setProgress((int) Math.min(pos, Integer.MAX_VALUE));
                 timeTxt.setText(fmt(pos) + " / " + fmt(dur));
             }
-            playBtn.setText(player.isPlaying() ? "Pause" : "Play");
+            playBtn.setText(player.isPlaying() ? "⏸" : "▶");
             tick();
         }, 500);
     }
@@ -365,11 +380,6 @@ public class PlayerActivity extends Activity implements Player.Listener {
         b.setClickable(true);
         if (action != null) b.setOnClickListener(v -> action.run());
         return b;
-    }
-
-    /** Button in die Controller-Liste haengen. */
-    private void ctlBtn2(String label, Runnable action) {
-        controller.addView(ctlBtn(label, action));
     }
 
     private void styleCtl(TextView b) {
@@ -513,7 +523,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
         }
     }
     @Override public void onIsPlayingChanged(boolean isPlaying) {
-        playBtn.setText(isPlaying ? "Pause" : "Play");
+        playBtn.setText(isPlaying ? "⏸" : "▶");
     }
     private boolean retriedHls;
     @Override public void onPlayerError(PlaybackException e) {
