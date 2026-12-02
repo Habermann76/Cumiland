@@ -53,6 +53,7 @@ public class MainActivity extends Activity {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private ProxyManager pm;
     private OvpnManager ovpn;
+    private String ovpnPendingUuid;
     private boolean vpnRunning;
     private SharedPreferences sp;
     private String sitesUrl = "";
@@ -447,6 +448,14 @@ public class MainActivity extends Activity {
             else Toast.makeText(this, "VPN-Freigabe abgelehnt", Toast.LENGTH_SHORT).show();
         } else if (requestCode == REQ_OVPN && ovpn != null) {
             ovpn.onPermissionResult();
+            if (resultCode == RESULT_OK && ovpnPendingUuid != null) {
+                String uuid = ovpnPendingUuid;
+                ovpnPendingUuid = null;
+                ovpn.startProfile(uuid);
+            } else if (resultCode != RESULT_OK) {
+                ovpnPendingUuid = null;
+                Toast.makeText(this, "VPN-Freigabe abgelehnt", Toast.LENGTH_SHORT).show();
+            }
         }
     }
 
@@ -471,6 +480,8 @@ public class MainActivity extends Activity {
         String st = "Proxy: " + pm.getStatus();
         if (vpnRunning) st += " | VPN an";
         if (ovpn != null && ovpn.isBound()) st += " | OVPN: " + ovpn.getState();
+        if (!AutoGeo.MODE_OFF.equals(AutoGeo.getMode(this)))
+            st += " | Auto:" + AutoGeo.modeLabel(AutoGeo.getMode(this));
         ProxyManager.Proxy ap = pm.getActive();
         if (ap != null) st += " | " + ap.label();
         statusView.setText(st);
@@ -488,6 +499,8 @@ public class MainActivity extends Activity {
                 "Externer Player ...",
                 "Sites-URL ...",
                 "OpenVPN (Geo-Block) ...",
+                "Auto-Modus: " + AutoGeo.modeLabel(AutoGeo.getMode(this)),
+                "Auto-Land: " + AutoGeo.countryLabel(AutoGeo.getCountry(this)),
                 "Suchbegriffe ..."
         };
         new AlertDialog.Builder(this)
@@ -508,9 +521,50 @@ public class MainActivity extends Activity {
                         case 4: pickExternalPlayer(); break;
                         case 5: editSitesUrl(); break;
                         case 6: ovpnMenu(); break;
-                        case 7: editSearchTerms(); break;
+                        case 7: pickAutoMode(); break;
+                        case 8: pickAutoCountry(); break;
+                        case 9: editSearchTerms(); break;
                     }
                 })
+                .show();
+    }
+
+    /** Auto-Modus waehlen: aus / Proxy / VPN (mit Auto-Test bei Geo-Block). */
+    private void pickAutoMode() {
+        String[] modes = {AutoGeo.MODE_OFF, AutoGeo.MODE_PROXY, AutoGeo.MODE_VPN};
+        String[] labels = {"aus", "Proxy (HTTP/SOCKS, auto-rotieren)",
+                "VPN (OpenVPN-Profil, auto-Land)"};
+        int sel = 0;
+        for (int i = 0; i < modes.length; i++)
+            if (modes[i].equals(AutoGeo.getMode(this))) sel = i;
+        new AlertDialog.Builder(this)
+                .setTitle("Auto-Modus (Geo-Block)")
+                .setSingleChoiceItems(labels, sel, (d, which) -> {
+                    d.dismiss();
+                    AutoGeo.setMode(this, modes[which]);
+                    Toast.makeText(this, "Auto-Modus: " + labels[which], Toast.LENGTH_SHORT).show();
+                    showSettings();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    /** Land fuer Auto-Proxy/-VPN waehlen. */
+    private void pickAutoCountry() {
+        String[] keys = AutoGeo.countryKeys();
+        String[] labels = AutoGeo.countryLabels();
+        int sel = 0;
+        for (int i = 0; i < keys.length; i++)
+            if (keys[i].equals(AutoGeo.getCountry(this))) sel = i;
+        new AlertDialog.Builder(this)
+                .setTitle("Auto-Land (bevorzugt)")
+                .setSingleChoiceItems(labels, sel, (d, which) -> {
+                    d.dismiss();
+                    AutoGeo.setCountry(this, keys[which]);
+                    Toast.makeText(this, "Auto-Land: " + labels[which], Toast.LENGTH_SHORT).show();
+                    showSettings();
+                })
+                .setNegativeButton("Abbrechen", null)
                 .show();
     }
 
@@ -674,13 +728,30 @@ public class MainActivity extends Activity {
                         + (ovpn.getMessage().isEmpty() ? "" : " (" + ovpn.getMessage() + ")"))
                 .setItems(names.toArray(new String[0]), (d, which) -> {
                     if (which < ps.size()) {
-                        ovpn.startProfile(ps.get(which).mUUID);
-                        Toast.makeText(this, "Verbinde: " + ps.get(which).mName, Toast.LENGTH_SHORT).show();
+                        ovpnStartProfile(ps.get(which).mUUID, ps.get(which).mName);
                     } else if (which == ps.size()) {
                         ovpn.disconnect();
                     }
                 })
                 .show();
+    }
+
+    /** Profil starten - vorher Android-VPN-Freigabe sicherstellen. */
+    private void ovpnStartProfile(String uuid, String name) {
+        Intent prep = ovpn.vpnPermissionIntent();
+        if (prep != null) {
+            ovpnPendingUuid = uuid;
+            Toast.makeText(this, "Android fragt gleich die VPN-Freigabe - bitte OK", Toast.LENGTH_LONG).show();
+            try {
+                startActivityForResult(prep, REQ_OVPN);
+            } catch (Exception e) {
+                ovpnPendingUuid = null;
+                Toast.makeText(this, "VPN-Freigabe fehlgeschlagen: " + e.getMessage(), Toast.LENGTH_LONG).show();
+            }
+        } else {
+            ovpn.startProfile(uuid);
+            Toast.makeText(this, "Verbinde: " + name, Toast.LENGTH_SHORT).show();
+        }
     }
 
     @Override
@@ -694,6 +765,7 @@ public class MainActivity extends Activity {
         super.onResume();
         vpnRunning = isVpnRunning();
         if (adapter != null) applyFilter(lastQuery); // Favoriten-Liste frisch halten
+        if (ovpn != null) ovpn.onPermissionResult(); // ConfirmDialog-Rueckkehr abfangen
     }
 
     private boolean isVpnRunning() {

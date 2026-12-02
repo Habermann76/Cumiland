@@ -67,7 +67,7 @@ public class OvpnManager {
                     android.util.Log.i("Cumiland", "ovpn prepare -> " + (i == null ? "null(permitted)" : i.toString()));
                     permitted = (i == null);
                     if (!permitted) {
-                        activity.startActivity(i);
+                        showApiPermissionDialog(i);
                     } else {
                         try { service.registerStatusCallback(cb); } catch (Exception ignored) {}
                         loadProfiles();
@@ -128,20 +128,49 @@ public class OvpnManager {
         service = null;
     }
 
-    /** Nach Berechtigungs-Dialog erneut profiles laden. */
+    /** Nach Berechtigungs-Dialog erneut profiles laden.
+     *  Wird bei jedem onResume aufgerufen; laedt nur beim
+     *  Uebergang nicht-erlaubt -> erlaubt (sonst Popup-Flut). */
     public void onPermissionResult() {
         if (service == null) return;
         try {
             Intent i = service.prepare(activity.getPackageName());
-            permitted = (i == null);
-            if (permitted) {
+            boolean nowPermitted = (i == null);
+            if (nowPermitted && !permitted) {
+                permitted = true;
                 try { service.registerStatusCallback(cb); } catch (Exception ignored) {}
                 loadProfiles();
+            } else {
+                permitted = nowPermitted;
             }
-            else listener.onError("OpenVPN-Freigabe nicht erteilt");
         } catch (Exception e) {
             listener.onError("OpenVPN-API: " + e.getMessage());
         }
+    }
+
+    /** Erklaer-Dialog vor dem OpenVPN-Bestaetigungsdialog:
+     *  was passiert, dann wird die OpenVPN-App-Seite geoeffnet. */
+    private void showApiPermissionDialog(Intent confirmIntent) {
+        new android.app.AlertDialog.Builder(activity)
+                .setTitle("OpenVPN-Steuerung erlauben")
+                .setMessage("Damit Cumiland OpenVPN-Profile starten und trennen kann, "
+                        + "muss die OpenVPN-App dies einmalig freigeben.\n\n"
+                        + "Gleich oeffnet sich die OpenVPN-App mit einem Bestaetigungsdialog "
+                        + "- bitte dort mit OK bestaetigen.")
+                .setPositiveButton("Weiter", (d, w) -> {
+                    try { activity.startActivity(confirmIntent); }
+                    catch (Exception e) { listener.onError("OpenVPN-Freigabe fehlgeschlagen: " + e.getMessage()); }
+                })
+                .setNegativeButton("Spaeter", null)
+                .show();
+    }
+
+    /** Intent fuer die Android-VPN-Freigabe (VpnService.prepare),
+     *  null wenn OpenVPN die Berechtigung schon hat. */
+    public Intent vpnPermissionIntent() {
+        if (service == null) return null;
+        try { return service.prepareVPNService(); }
+        catch (Exception e) { return null; }
     }
 
     private void loadProfiles() {

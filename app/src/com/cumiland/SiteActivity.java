@@ -5,6 +5,8 @@ import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
 import android.graphics.Color;
+import android.net.VpnService;
+import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
@@ -31,6 +33,8 @@ import java.util.ArrayList;
 import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
+
+import de.blinkt.openvpn.api.APIVpnProfile;
 
 /**
  * Kodi-artige Site-Ansicht: Kategorien + Video-Raster mit Thumbnails.
@@ -73,6 +77,21 @@ public class SiteActivity extends Activity {
     private String currentLabel = "";
     private String lastTemplate; // Such-Template der aktuellen Site
     private boolean forceVideos; // "Alle Videos"-Kachel: Modus explizit setzen
+
+    // ---------- Auto-Modus (Geo-Block -> Proxy/VPN) ----------
+    private static final int REQ_VPN = 44;
+    private static final int REQ_OVPN = 45;
+    private OvpnManager ovpn;
+    private int autoAttempts;
+    private boolean autoRunning;
+    private ScrapeJob lastJob;
+    private String lastLabel, lastHistUrl;
+    private boolean lastPush;
+    private Runnable pendingAutoAfterVpn;
+    private String ovpnPendingUuid;
+    private List<APIVpnProfile> autoVpnCands;
+    private int autoVpnIndex;
+    private volatile boolean autoVpnAwaitProfiles;
 
     private final Handler ui = new Handler(Looper.getMainLooper());
 
@@ -248,6 +267,7 @@ public class SiteActivity extends Activity {
                              final boolean pushHistory, final String historyUrl) {
         if (loading) return;
         loading = true;
+        lastJob = job; lastLabel = label; lastPush = pushHistory; lastHistUrl = historyUrl;
         statusView.setText("lade: " + label + " ...");
         new Thread(() -> {
             SiteScraper.Result r = job.run();
@@ -255,10 +275,12 @@ public class SiteActivity extends Activity {
                 loading = false;
                 if (r.error != null && r.videos.isEmpty() && r.categories.isEmpty()) {
                     pendingMode = null;
+                    if (maybeAuto(r.error)) return; // Auto-Modus laeuft
                     statusView.setText("Fehler: " + r.error);
                     Toast.makeText(this, "Scrape fehlgeschlagen: " + r.error, Toast.LENGTH_LONG).show();
                     return;
                 }
+                autoAttempts = 0;
                 cats.clear(); cats.addAll(r.categories);
                 videos.clear(); videos.addAll(r.videos);
                 nextUrl = r.nextUrl;
@@ -289,6 +311,237 @@ public class SiteActivity extends Activity {
                 adapter.notifyDataSetChanged();
             });
         }, "scrape").start();
+    }
+
+    // ---------- Auto-Modus (Geo-Block -> Proxy/VPN) ----------
+
+    /** Bei block-artigem Fehler: Auto-Modus starten statt nur Fehler zeigen. */
+    private boolean maybeAuto(String error) {
+        String mode = AutoGeo.getMode(this);
+        if (AutoGeo.MODE_OFF.equals(mode) || autoRunning || autoAttempts >= 3
+                || !AutoGeo.looksLikeBlock(error)) return false;
+        autoRunning = true;
+        autoAttempts++;
+        statusView.setText("Auto-" + AutoGeo.modeLabel(mode) + ": Teste Ausweg "
+                + autoAttempts + " fuer " + AutoGeo.countryLabel(AutoGeo.getCountry(this)) + " ...");
+        if (AutoGeo.MODE_PROXY.equals(mode)) runAutoProxy();
+        else runAutoVpn();
+        return true;
+    }
+
+    private void retryLast() {
+        autoRunning = false;
+        if (lastJob != null) startScrape(lastJob, lastLabel, lastPush, lastHistUrl);
+    }
+
+    private void autoFailed(String msg) {
+        autoRunning = false;
+        statusView.setText("Auto: " + msg);
+        Toast.makeText(this, "Auto-Modus: " + msg, Toast.LENGTH_LONG).show();
+    }
+
+    // --- Auto-Proxy ---
+
+    private void runAutoProxy() {
+        // Tunnel noetig - fetchText routet nur bei aktivem VPN ueber den Relay
+        if (!ProxyVpnService.tunnelActive) {
+            Intent prep = VpnService.prepare(this);
+            if (prep != null) {
+                pendingAutoAfterVpn = this::afterProxyTunnel;
+                Toast.makeText(this, "Android fragt gleich die VPN-Freigabe - bitte OK", Toast.LENGTH_LONG).show();
+                try { startActivityForResult(prep, REQ_VPN); }
+                catch (Exception e) { autoFailed("VPN-Freigabe fehlgeschlagen"); }
+                return;
+            }
+            startProxyTunnelService();
+        }
+        afterProxyTunnel();
+    }
+
+    private void afterProxyTunnel() {
+        new Thread(() -> {
+            try {
+                // Relay-Start abwarten (Tunnel + SOCKS-Relay hochfahren)
+                for (int i = 0; i < 40 && ProxyVpnService.relayPort <= 0; i++) Thread.sleep(500);
+                String cc = AutoGeo.getCountry(this);
+                // rotateForRegion(null) = beliebig; Pool ist bereits getestet
+                pm.rotateForRegion("any".equals(cc) ? null : cc.toUpperCase());
+                ui.post(this::retryLast);
+            } catch (Exception e) {
+                ui.post(() -> autoFailed("Proxy-Test fehlgeschlagen"));
+            }
+        }, "auto-proxy").start();
+    }
+
+    private void startProxyTunnelService() {
+        Intent i = new Intent(this, ProxyVpnService.class);
+        i.setAction(ProxyVpnService.ACTION_START);
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
+        else startService(i);
+    }
+
+    // --- Auto-VPN ---
+
+    private void runAutoVpn() {
+        // Android erlaubt nur EIN VPN - eigenen Proxy-Tunnel stoppen
+        if (ProxyVpnService.tunnelActive) {
+            Intent i = new Intent(this, ProxyVpnService.class);
+            i.setAction(ProxyVpnService.ACTION_STOP);
+            startService(i);
+        }
+        if (ovpn == null) {
+            ovpn = new OvpnManager(this, new OvpnManager.Listener() {
+                @Override public void onState(String state, String message) { }
+                @Override public void onProfiles(List<APIVpnProfile> profiles) {
+                    if (autoVpnAwaitProfiles) {
+                        autoVpnAwaitProfiles = false;
+                        ui.post(() -> autoVpnPick());
+                    }
+                }
+                @Override public void onError(String msg) {
+                    ui.post(() -> autoFailed(msg));
+                }
+            });
+        }
+        autoVpnAwaitProfiles = true;
+        ovpn.bind();
+        // Falls schon permitted + Profile da: direkt weiter
+        if (ovpn.isPermitted() && !ovpn.getProfiles().isEmpty()) {
+            autoVpnAwaitProfiles = false;
+            ui.post(this::autoVpnPick);
+            return;
+        }
+        // ConfirmDialog-Freigabe o.ae. laeuft - onProfiles/onResume fangen ab
+        new Thread(() -> {
+            for (int i = 0; i < 80 && autoVpnAwaitProfiles; i++) {
+                if (ovpn.isPermitted() && !ovpn.getProfiles().isEmpty()) {
+                    autoVpnAwaitProfiles = false;
+                    ui.post(() -> autoVpnPick());
+                    return;
+                }
+                try { Thread.sleep(500); } catch (InterruptedException ignored) {}
+            }
+            if (autoVpnAwaitProfiles) {
+                autoVpnAwaitProfiles = false;
+                ui.post(() -> autoFailed("OpenVPN-Verbindung nicht bereit"));
+            }
+        }, "auto-vpn-wait").start();
+    }
+
+    private void autoVpnPick() {
+        autoVpnCands = AutoGeo.matchProfiles(ovpn.getProfiles(), AutoGeo.getCountry(this));
+        if (autoVpnCands.size() > 5) // hoechstens 5 Versuche - Dailoge/Timeouts duerfen nicht endlos laufen
+            autoVpnCands = new ArrayList<>(autoVpnCands.subList(0, 5));
+        if (autoVpnCands.isEmpty()) {
+            autoFailed("kein OVPN-Profil fuer " + AutoGeo.countryLabel(AutoGeo.getCountry(this)));
+            return;
+        }
+        autoVpnIndex = 0;
+        autoVpnNext();
+    }
+
+    private void autoVpnNext() {
+        if (autoVpnCands == null || autoVpnIndex >= autoVpnCands.size()) {
+            if (ovpn != null) ovpn.disconnect();
+            autoFailed("kein OVPN-Profil verbunden");
+            return;
+        }
+        APIVpnProfile p = autoVpnCands.get(autoVpnIndex++);
+        statusView.setText("Auto-VPN: versuche " + p.mName + " ...");
+        Intent prep = ovpn.vpnPermissionIntent();
+        if (prep != null) {
+            ovpnPendingUuid = p.mUUID;
+            Toast.makeText(this, "Android fragt gleich die VPN-Freigabe - bitte OK", Toast.LENGTH_LONG).show();
+            try { startActivityForResult(prep, REQ_OVPN); }
+            catch (Exception e) { autoVpnNext(); }
+        } else {
+            ovpn.startProfile(p.mUUID);
+            watchVpnConnect(p);
+        }
+    }
+
+    /** Wartet auf CONNECTED, prueft Exit-Land, sonst naechstes Profil. */
+    private void watchVpnConnect(final APIVpnProfile p) {
+        new Thread(() -> {
+            long deadline = System.currentTimeMillis() + 45000;
+            boolean sawProgress = false;
+            while (System.currentTimeMillis() < deadline) {
+                String st = ovpn.getState();
+                if ("CONNECTED".equals(st)) {
+                    String want = AutoGeo.getCountry(this);
+                    String got = AutoGeo.checkExitCountry();
+                    boolean ok = "any".equals(want) || got == null
+                            || want.equalsIgnoreCase(got);
+                    if (ok) {
+                        ui.post(() -> {
+                            autoRunning = false;
+                            Toast.makeText(this, "OVPN verbunden: " + p.mName
+                                    + (got != null ? " (" + got + ")" : ""), Toast.LENGTH_LONG).show();
+                            retryLast();
+                        });
+                        return;
+                    }
+                    // Falsches Land - naechstes Profil
+                    ui.post(() -> {
+                        if (ovpn != null) ovpn.disconnect();
+                        autoVpnNext();
+                    });
+                    return;
+                }
+                if ("CONNECTING".equals(st) || "AUTH".equals(st) || "WAIT".equals(st)
+                        || "RECONNECTING".equals(st)) sawProgress = true;
+                if (sawProgress && ("DISCONNECTED".equals(st) || "EXPIRED".equals(st))) break;
+                try { Thread.sleep(500); } catch (InterruptedException ignored) {}
+            }
+            ui.post(() -> {
+                if (ovpn != null) ovpn.disconnect();
+                autoVpnNext();
+            });
+        }, "auto-vpn-watch").start();
+    }
+
+    @Override
+    protected void onActivityResult(int requestCode, int resultCode, Intent data) {
+        super.onActivityResult(requestCode, resultCode, data);
+        if (requestCode == REQ_VPN) {
+            if (resultCode == RESULT_OK && pendingAutoAfterVpn != null) {
+                Runnable r = pendingAutoAfterVpn;
+                pendingAutoAfterVpn = null;
+                startProxyTunnelService();
+                r.run();
+            } else if (resultCode != RESULT_OK) {
+                pendingAutoAfterVpn = null;
+                autoFailed("VPN-Freigabe abgelehnt");
+            }
+        } else if (requestCode == REQ_OVPN && ovpn != null) {
+            ovpn.onPermissionResult();
+            if (resultCode == RESULT_OK && ovpnPendingUuid != null) {
+                APIVpnProfile p = null;
+                if (autoVpnCands != null) {
+                    for (APIVpnProfile c : autoVpnCands)
+                        if (c.mUUID.equals(ovpnPendingUuid)) { p = c; break; }
+                }
+                String uuid = ovpnPendingUuid;
+                ovpnPendingUuid = null;
+                ovpn.startProfile(uuid);
+                if (p != null) watchVpnConnect(p);
+            } else if (resultCode != RESULT_OK) {
+                ovpnPendingUuid = null;
+                autoVpnNext();
+            }
+        }
+    }
+
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (ovpn != null) ovpn.onPermissionResult();
+    }
+
+    @Override
+    protected void onDestroy() {
+        if (ovpn != null) ovpn.unbind();
+        super.onDestroy();
     }
 
     /** Suche auf dieser Site: Template wenn erkannt, sonst Fallbacks. */
