@@ -131,7 +131,9 @@ public class PlayerActivity extends Activity implements Player.Listener {
         slp.leftMargin = 12;
         slp.rightMargin = 12;
         seek.setLayoutParams(slp);
-        seek.setFocusable(false); // D-Pad bleibt bei den Buttons/Seek-Keys
+        // Seekbar IST fokussierbar: hoch/runter wechselt zwischen
+        // Fortschrittsbalken und den Steuertasten (Kodi-Style)
+        seek.setFocusable(true);
         seekRow.addView(seek);
 
         timeTxt = new TextView(this);
@@ -142,9 +144,10 @@ public class PlayerActivity extends Activity implements Player.Listener {
         controller.addView(seekRow);
 
         // Transport-Buttons (fokussierbar -> D-Pad hoch/runter waehlt)
+        // Sinnvolle Gruppierung: Stopp, dann Zurueck-Block, Vor-Block, Extras
         ctlBtn2("Stopp", this::stopPlayback);
-        ctlBtn2("30s zurueck", () -> seekBy(-30000));
         ctlBtn2("10s zurueck", () -> seekBy(-10000));
+        ctlBtn2("30s zurueck", () -> seekBy(-30000));
         ctlBtn2("10s vor", () -> seekBy(10000));
         ctlBtn2("30s vor", () -> seekBy(30000));
         ctlBtn2("Externer Player", this::handOffExternal);
@@ -165,6 +168,8 @@ public class PlayerActivity extends Activity implements Player.Listener {
         extBtn.setTextSize(14);
         extBtn.setBackgroundColor(0x88000000);
         extBtn.setPadding(24, 12, 24, 12);
+        extBtn.setFocusable(false); // darf keinen Tastaturfokus bekommen -
+        // sonst schnappt er sich den OK-Druck wenn die Steuerung ausblendet
         extBtn.setVisibility(View.GONE);
         FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
@@ -394,14 +399,21 @@ public class PlayerActivity extends Activity implements Player.Listener {
     private void showController() {
         controller.setVisibility(View.VISIBLE);
         controllerVisible = true;
-        // Fokus auf den Play-Button, damit hoch/runter die Liste bedient
-        ui.post(() -> { if (controllerVisible && !controller.hasFocus()) playBtn.requestFocus(); });
+        // Initial Fokus auf den Fortschrittsbalken - hoch/runter wechselt
+        // dann zwischen Balken und Steuertasten
+        ui.post(() -> { if (controllerVisible && !controller.hasFocus()) seek.requestFocus(); });
         scheduleHide();
     }
 
     private void scheduleHide() {
         if (hideCtl != null) ui.removeCallbacks(hideCtl);
-        hideCtl = () -> { controller.setVisibility(View.GONE); controllerVisible = false; };
+        hideCtl = () -> {
+            controller.setVisibility(View.GONE); controllerVisible = false;
+            // Fokus aus dem ausgeblendeten Controller loesen, damit kein
+            // Button den naechsten OK-Schritt abfaengt
+            View f = controller.findFocus();
+            if (f != null) f.clearFocus();
+        };
         ui.postDelayed(hideCtl, 4000);
     }
 
