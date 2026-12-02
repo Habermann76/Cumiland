@@ -2,6 +2,7 @@ package com.cumiland;
 
 import android.annotation.SuppressLint;
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Color;
 import android.net.Uri;
@@ -15,6 +16,14 @@ import android.webkit.WebView;
 import android.webkit.WebViewClient;
 import android.widget.FrameLayout;
 import android.widget.ProgressBar;
+import android.widget.TextView;
+import android.widget.Toast;
+
+import org.json.JSONArray;
+
+import java.util.ArrayList;
+import java.util.LinkedHashSet;
+import java.util.List;
 
 public class WebActivity extends Activity {
 
@@ -23,6 +32,21 @@ public class WebActivity extends Activity {
     private boolean geoRetried;
     private String pageHost = "";
     private ProxyManager pm;
+    private TextView playerBtn;
+    private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
+    private final Runnable mediaPoll = new Runnable() {
+        @Override public void run() {
+            if (web == null) return;
+            web.evaluateJavascript(
+                    "(window.__cumilandMedia?window.__cumilandMedia():'[]')",
+                    val -> {
+                        boolean found = val != null && val.length() > 4;
+                        if (playerBtn != null)
+                            playerBtn.setVisibility(found ? View.VISIBLE : View.GONE);
+                    });
+            ui.postDelayed(this, 3000);
+        }
+    };
 
     @SuppressLint("SetJavaScriptEnabled")
     @Override
@@ -112,6 +136,7 @@ public class WebActivity extends Activity {
                         pm.noteHostCountry(h, ap.country);
                     }
                 } catch (Exception ignored) {}
+                injectMediaBridge(view);
             }
         });
 
@@ -141,7 +166,96 @@ public class WebActivity extends Activity {
 
         root.addView(web, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
+
+        // Schwebender "PLAYER"-Button: erscheint, wenn die Seite
+        // Video-Quellen exponiert (video-Tag, jwplayer, videojs)
+        playerBtn = new TextView(this);
+        playerBtn.setText("\u25B6 PLAYER");
+        playerBtn.setTextColor(Color.WHITE);
+        playerBtn.setTextSize(16);
+        playerBtn.setGravity(android.view.Gravity.CENTER);
+        playerBtn.setPadding(28, 14, 28, 14);
+        playerBtn.setBackgroundColor(0xCCFF8800);
+        playerBtn.setFocusable(true);
+        playerBtn.setVisibility(View.GONE);
+        FrameLayout.LayoutParams bp = new FrameLayout.LayoutParams(
+                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
+        bp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.RIGHT;
+        bp.setMargins(0, 0, 40, 40);
+        playerBtn.setOnClickListener(v -> offerPlayer());
+        playerBtn.setOnFocusChangeListener((v, has) ->
+                v.setBackgroundColor(has ? 0xFFFFAA00 : 0xCCFF8800));
+        root.addView(playerBtn, bp);
+
         setContentView(root);
+        ui.postDelayed(mediaPoll, 2500);
+    }
+
+    /** JS-Bridge: sammelt Video-Quellen aus video-Tags + Player-APIs. */
+    private void injectMediaBridge(WebView view) {
+        String js = "window.__cumilandMedia=function(){"
+                + "var out=[];"
+                + "try{document.querySelectorAll('video').forEach(function(v){"
+                + "var s=v.currentSrc||v.src;"
+                + "if(s&&s.indexOf('blob:')!==0&&s.indexOf('data:')!==0)out.push(s)});}catch(e){}"
+                + "try{if(window.jwplayer){var ps=window.jwplayer.getPlayers?jwplayer.getPlayers():[jwplayer()];"
+                + "ps.forEach(function(p){try{var pl=p.getPlaylist&&p.getPlaylist()||[];"
+                + "pl.forEach(function(it){var f=it.file||(it.sources&&it.sources[0]&&it.sources[0].file);"
+                + "if(f)out.push(f)})}catch(e){}})}}catch(e){}"
+                + "try{if(window.videojs&&videojs.getPlayers){videojs.getPlayers().forEach(function(p){"
+                + "try{var s=p.currentSource&&p.currentSource();if(s&&s.src)out.push(s.src)}catch(e){}})}}catch(e){}"
+                + "var seen={},res=[];out.forEach(function(u){if(u&&!seen[u]){seen[u]=1;res.push(u)}});"
+                + "return JSON.stringify(res)};";
+        view.evaluateJavascript(js, null);
+    }
+
+    /** Aktuelle Medienliste holen und als Auswahl anbieten. */
+    private void offerPlayer() {
+        if (web == null) return;
+        web.evaluateJavascript("(window.__cumilandMedia?window.__cumilandMedia():'[]')",
+                val -> {
+                    List<String> urls = new ArrayList<>();
+                    try {
+                        // evaluateJavascript liefert ein JSON-String-Literal
+                        String inner = new org.json.JSONTokener(val).nextValue().toString();
+                        JSONArray arr = new JSONArray(inner);
+                        LinkedHashSet<String> seen = new LinkedHashSet<>();
+                        for (int i = 0; i < arr.length(); i++) {
+                            String u = arr.getString(i);
+                            u = absolutizeMedia(u);
+                            if (u != null && seen.add(u)) urls.add(u);
+                        }
+                    } catch (Exception e) {
+                        android.util.Log.w("Cumiland", "media parse fail: " + e);
+                    }
+                    if (urls.isEmpty()) {
+                        Toast.makeText(this, "Keine Video-Quelle gefunden", Toast.LENGTH_SHORT).show();
+                        return;
+                    }
+                    String[] items = urls.toArray(new String[0]);
+                    new AlertDialog.Builder(this)
+                            .setTitle("Videoquelle waehlen")
+                            .setItems(items, (d, w) -> {
+                                Intent i = new Intent(this, PlayerActivity.class);
+                                i.putExtra("url", urls.get(w));
+                                i.putExtra("title", getTitle());
+                                startActivity(i);
+                            })
+                            .setNegativeButton("Abbrechen", null)
+                            .show();
+                });
+    }
+
+    private String absolutizeMedia(String u) {
+        if (u == null) return null;
+        if (u.startsWith("//")) return "https:" + u;
+        if (u.startsWith("/")) {
+            try {
+                Uri b = Uri.parse(web.getUrl() != null ? web.getUrl() : "https://x/");
+                return b.getScheme() + "://" + b.getAuthority() + u;
+            } catch (Exception e) { return null; }
+        }
+        return u.startsWith("http") ? u : null;
     }
 
     /** Verdacht auf Geo-Block: Proxy rotieren (passende Region) + einmal neu laden. */
@@ -175,6 +289,8 @@ public class WebActivity extends Activity {
 
     @Override
     protected void onDestroy() {
+        ui.removeCallbacks(mediaPoll);
+        TvCursor.setEdgeScroller(this, null);
         if (web != null) {
             web.stopLoading();
             web.destroy();

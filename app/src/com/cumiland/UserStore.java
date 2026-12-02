@@ -150,4 +150,94 @@ public class UserStore {
             sp(c).edit().putString(K_FAVVIDEOS, a.toString()).apply();
         } catch (Exception ignored) {}
     }
+
+    // ---------- Site-Status (Geo/Login/Defekt - "was funktioniert") ----------
+
+    /** Status-Werte: ok | geo | login | broken | empty | noscript */
+    public static final String ST_OK = "ok";
+    public static final String ST_GEO = "geo";
+    public static final String ST_LOGIN = "login";
+    public static final String ST_BROKEN = "broken";
+    public static final String ST_EMPTY = "empty";
+
+    private static final String K_SITESTATUS = "site_status";
+    private static volatile boolean assetLoaded;
+
+    /** Kurzes Markierungspraefix fuer die Site-Liste. */
+    public static String marker(Context c, String siteId) {
+        String s = getSiteStatus(c, siteId);
+        switch (s == null ? "" : s) {
+            case ST_GEO: return "[GEO] ";
+            case ST_LOGIN: return "[LOGIN] ";
+            case ST_BROKEN: return "[DOWN] ";
+            case ST_EMPTY: return "[LEER] ";
+            default: return "";
+        }
+    }
+
+    public static synchronized String getSiteStatus(Context c, String siteId) {
+        if (siteId == null) return null;
+        ensureAssetNotes(c);
+        try {
+            JSONObject o = new JSONObject(sp(c).getString(K_SITESTATUS, "{}"));
+            String v = o.optString(siteId, null);
+            return v == null || v.isEmpty() ? null : v;
+        } catch (Exception e) { return null; }
+    }
+
+    public static synchronized void setSiteStatus(Context c, String siteId, String status) {
+        if (siteId == null || status == null) return;
+        ensureAssetNotes(c);
+        try {
+            JSONObject o = new JSONObject(sp(c).getString(K_SITESTATUS, "{}"));
+            if (ST_OK.equals(status)) o.remove(siteId); else o.put(siteId, status);
+            sp(c).edit().putString(K_SITESTATUS, o.toString()).apply();
+        } catch (Exception ignored) {}
+    }
+
+    /** Gemessene Site-Qualitaet aus dem letzen Scrape ableiten + merken. */
+    public static synchronized void noteScrapeResult(Context c, String siteId,
+                                                     int videos, int cats, String error) {
+        if (siteId == null || siteId.startsWith("fav")) return;
+        if (error != null) {
+            String e = error.toLowerCase();
+            if (e.contains("403") || e.contains("451") || e.contains("forbidden")
+                    || e.contains("denied") || e.contains("captcha") || e.contains("cloudflare")) {
+                setSiteStatus(c, siteId, ST_GEO); return;
+            }
+            if (e.contains("login") || e.contains("anmelden") || e.contains("password")) {
+                setSiteStatus(c, siteId, ST_LOGIN); return;
+            }
+            if (e.contains("resolve host") || e.contains("unknownhost")
+                    || e.contains("leere") || e.contains("keine eintraege")
+                    || e.contains("nicht unterstuetzt")) {
+                setSiteStatus(c, siteId, ST_BROKEN); return;
+            }
+            return; // unklarer Fehler -> alten Status behalten
+        }
+        if (videos <= 0 && cats <= 0) setSiteStatus(c, siteId, ST_EMPTY);
+        else setSiteStatus(c, siteId, ST_OK);
+    }
+
+    /** Einmalig die mitgelieferte site-status.json (Sweep-Ergebnisse) einspielen. */
+    private static void ensureAssetNotes(Context c) {
+        if (assetLoaded) return;
+        assetLoaded = true;
+        try {
+            java.io.InputStream in = c.getAssets().open("site-status.json");
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[8192]; int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            in.close();
+            JSONObject asset = new JSONObject(bos.toString("UTF-8"));
+            JSONObject cur = new JSONObject(sp(c).getString(K_SITESTATUS, "{}"));
+            java.util.Iterator<String> it = asset.keys();
+            boolean changed = false;
+            while (it.hasNext()) {
+                String k = it.next();
+                if (!cur.has(k)) { cur.put(k, asset.getString(k)); changed = true; }
+            }
+            if (changed) sp(c).edit().putString(K_SITESTATUS, cur.toString()).apply();
+        } catch (Exception ignored) {}
+    }
 }

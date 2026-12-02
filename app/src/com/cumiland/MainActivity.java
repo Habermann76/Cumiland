@@ -421,7 +421,7 @@ public class MainActivity extends Activity {
                 shown.add(s);
         }
         List<String> labels = new ArrayList<>();
-        for (Site s : shown) labels.add(s.title);
+        for (Site s : shown) labels.add(UserStore.marker(this, s.id) + s.title);
         adapter.clear();
         adapter.addAll(labels);
         adapter.notifyDataSetChanged();

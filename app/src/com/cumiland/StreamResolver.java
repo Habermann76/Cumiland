@@ -170,7 +170,9 @@ public class StreamResolver {
         if (path.matches(".*\\.mp4/.+")) return false;          // Thumb-Pfad-Muster (.mp4/<mehr>)
         if (path.matches(".*\\.(mp4|webm|m3u8)/$")) return false; // .mp4/ als "Verzeichnis" = Preview-Clip
         if (path.matches(".*\\.(jpg|jpeg|png|gif|webp)$")) return false;
-        if (path.matches(".*/(thumbs?|preview|sprite|poster|teaser|trailer|sample)s?/.*")) return false;
+        // Preview/Teaser-Dateinamen (xvideos: preview.mp4, 3movs: preview.mp4)
+        if (path.matches("(?i).*/[^/]*(preview|teaser|trailer|sample|highlight|thumb)[^/]*\\.(mp4|webm|m3u8)$")) return false;
+        if (path.matches("(?i).*/(thumbs?|preview|sprite|poster|teaser|trailer|sample|highlight|gif)s?/.*")) return false;
         return true;
     }
 

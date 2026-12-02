@@ -276,6 +276,7 @@ public class SiteActivity extends Activity {
                 if (r.error != null && r.videos.isEmpty() && r.categories.isEmpty()) {
                     pendingMode = null;
                     if (maybeAuto(r.error)) return; // Auto-Modus laeuft
+                    UserStore.noteScrapeResult(this, siteId, 0, 0, r.error);
                     statusView.setText("Fehler: " + r.error);
                     Toast.makeText(this, "Scrape fehlgeschlagen: " + r.error, Toast.LENGTH_LONG).show();
                     return;
@@ -305,6 +306,7 @@ public class SiteActivity extends Activity {
                         label, showCategories));
                 String shown = historyUrl != null ? historyUrl
                         : (r.finalUrl != null ? r.finalUrl : siteUrl);
+                UserStore.noteScrapeResult(this, siteId, videos.size(), cats.size(), null);
                 statusView.setText(label + " | " + videos.size() + " Videos, " + cats.size() + " Kategorien"
                         + (ProxyVpnService.tunnelActive ? " | VPN" : "")
                         + "\n" + shown);

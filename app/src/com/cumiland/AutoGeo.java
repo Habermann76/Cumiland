@@ -49,7 +49,9 @@ public class AutoGeo {
     }
 
     public static String getMode(Context c) {
-        return sp(c).getString(K_MODE, MODE_OFF);
+        // Standard: Auto-Proxy - reagiert nur auf block-artige Fehler,
+        // Nutzer kann in den Einstellungen auf VPN oder aus stellen.
+        return sp(c).getString(K_MODE, MODE_PROXY);
     }
 
     public static void setMode(Context c, String mode) {
