@@ -44,7 +44,6 @@ public class MainActivity extends Activity {
 
     private ListView list;
     private TextView statusView;
-    private Button btnVpn;
     private final List<Site> all = new ArrayList<>();
     private final List<Site> shown = new ArrayList<>();
     private final List<Site> favs = new ArrayList<>();
@@ -87,13 +86,28 @@ public class MainActivity extends Activity {
         root.setPadding(24, 16, 24, 16);
         root.setBackgroundColor(C_BG);
 
+        // Header-Zeile: Titel + Settings-Zahnrad
+        LinearLayout header = new LinearLayout(this);
+        header.setOrientation(LinearLayout.HORIZONTAL);
+        header.setGravity(Gravity.CENTER_VERTICAL);
+
         TextView title = new TextView(this);
         title.setText("CUMILAND");
         title.setTextColor(Color.rgb(255, 105, 180));
         title.setTextSize(26);
         title.setGravity(Gravity.CENTER);
         title.setTypeface(null, android.graphics.Typeface.BOLD);
-        root.addView(title);
+        header.addView(title, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
+
+        Button btnCfg = new Button(this);
+        btnCfg.setText("\u2699");
+        btnCfg.setTextSize(22);
+        btnCfg.setOnClickListener(v -> showSettings());
+        LinearLayout.LayoutParams cp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        header.addView(btnCfg, cp);
+        styleTvButton(btnCfg);
+        root.addView(header);
 
         statusView = new TextView(this);
         statusView.setTextColor(Color.LTGRAY);
@@ -101,61 +115,6 @@ public class MainActivity extends Activity {
         statusView.setGravity(Gravity.CENTER);
         statusView.setPadding(0, 4, 0, 8);
         root.addView(statusView);
-
-        LinearLayout btnRow = new LinearLayout(this);
-        btnRow.setOrientation(LinearLayout.HORIZONTAL);
-
-        btnVpn = new Button(this);
-        btnVpn.setText("Proxy: AUS");
-        btnVpn.setOnClickListener(v -> toggleVpn());
-        LinearLayout.LayoutParams bp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        bp.setMargins(0, 0, 8, 0);
-        btnRow.addView(btnVpn, bp);
-        styleTvButton(btnVpn);
-
-        Button btnSwitch = new Button(this);
-        btnSwitch.setText("Wechseln");
-        btnSwitch.setOnClickListener(v -> {
-            pm.rotate();
-            ProxyManager.Proxy ap = pm.getActive();
-            Toast.makeText(this, "neuer Proxy: " + (ap != null ? ap.label() : "keiner"), Toast.LENGTH_SHORT).show();
-            refreshStatus();
-        });
-        btnRow.addView(btnSwitch, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        styleTvButton(btnSwitch);
-
-        Button btnReload = new Button(this);
-        btnReload.setText("Neu laden");
-        btnReload.setOnClickListener(v -> {
-            pm.refreshAsync();
-            Toast.makeText(this, "Proxy-Listen werden neu geladen", Toast.LENGTH_SHORT).show();
-        });
-        btnRow.addView(btnReload, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        styleTvButton(btnReload);
-
-        Button btnUrl = new Button(this);
-        btnUrl.setText("URL");
-        btnUrl.setOnClickListener(v -> editSitesUrl());
-        btnRow.addView(btnUrl, new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f));
-        styleTvButton(btnUrl);
-
-        Button btnPx = new Button(this);
-        btnPx.setText("Proxy+");
-        btnPx.setOnClickListener(v -> editProxies());
-        LinearLayout.LayoutParams pp = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        pp.setMargins(8, 0, 0, 0);
-        btnRow.addView(btnPx, pp);
-        styleTvButton(btnPx);
-
-        Button btnSearch = new Button(this);
-        btnSearch.setText("Suchen");
-        btnSearch.setOnClickListener(v -> editSearchTerms());
-        LinearLayout.LayoutParams sp3 = new LinearLayout.LayoutParams(0, LinearLayout.LayoutParams.WRAP_CONTENT, 1f);
-        sp3.setMargins(8, 0, 0, 0);
-        btnRow.addView(btnSearch, sp3);
-        styleTvButton(btnSearch);
-
-        root.addView(btnRow);
 
         EditText search = new EditText(this);
         search.setHint("Suchen ...");
@@ -444,7 +403,6 @@ public class MainActivity extends Activity {
             i.setAction(ProxyVpnService.ACTION_STOP);
             startService(i);
             vpnRunning = false;
-            btnVpn.setText("Proxy: AUS");
             return;
         }
         Intent prepare = VpnService.prepare(this);
@@ -470,7 +428,6 @@ public class MainActivity extends Activity {
         if (Build.VERSION.SDK_INT >= 26) startForegroundService(i);
         else startService(i);
         vpnRunning = true;
-        btnVpn.setText("Proxy: AN");
         pm.refreshAsync();
     }
 
@@ -483,14 +440,82 @@ public class MainActivity extends Activity {
 
     private void refreshStatus() {
         if (statusView == null) return;
-        statusView.setText("Proxy: " + pm.getStatus() + (vpnRunning ? " | VPN an" : " | VPN aus"));
+        String st = "Proxy: " + pm.getStatus();
+        if (vpnRunning) st += " | VPN an";
+        ProxyManager.Proxy ap = pm.getActive();
+        if (ap != null) st += " | " + ap.label();
+        statusView.setText(st);
+    }
+
+    // ---------- Settings (Zahnrad) ----------
+
+    /** Zentrale Einstellungen: Proxy, Player, Listen, Suche. */
+    private void showSettings() {
+        String[] items = {
+                vpnRunning ? "Proxy: AN  (ausschalten)" : "Proxy: AUS  (einschalten)",
+                "Proxy wechseln",
+                "Proxies neu laden",
+                "Eigene Proxies ...",
+                "Externer Player ...",
+                "Sites-URL ...",
+                "Suchbegriffe ..."
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Einstellungen")
+                .setItems(items, (d, which) -> {
+                    switch (which) {
+                        case 0: toggleVpn(); break;
+                        case 1:
+                            pm.rotate();
+                            ProxyManager.Proxy ap = pm.getActive();
+                            Toast.makeText(this, "neuer Proxy: " + (ap != null ? ap.label() : "keiner"), Toast.LENGTH_SHORT).show();
+                            break;
+                        case 2:
+                            pm.refreshAsync();
+                            Toast.makeText(this, "Proxy-Listen werden neu geladen", Toast.LENGTH_SHORT).show();
+                            break;
+                        case 3: editProxies(); break;
+                        case 4: pickExternalPlayer(); break;
+                        case 5: editSitesUrl(); break;
+                        case 6: editSearchTerms(); break;
+                    }
+                })
+                .show();
+    }
+
+    /** Externen Player waehlen (wie bei IPTV Smarters). */
+    private void pickExternalPlayer() {
+        Intent probe = new Intent(Intent.ACTION_VIEW).setType("video/*");
+        List<android.content.pm.ResolveInfo> apps = getPackageManager().queryIntentActivities(probe, 0);
+        List<String> names = new ArrayList<>();
+        List<String> pkgs = new ArrayList<>();
+        names.add("Automatisch (System-Auswahl)");
+        pkgs.add("");
+        for (android.content.pm.ResolveInfo ri : apps) {
+            String label = ri.loadLabel(getPackageManager()).toString();
+            String pkg = ri.activityInfo.packageName;
+            if (pkgs.contains(pkg)) continue;
+            names.add(label);
+            pkgs.add(pkg);
+        }
+        String cur = getSharedPreferences(PREFS, MODE_PRIVATE).getString("pref_player", "");
+        int sel = pkgs.indexOf(cur);
+        new AlertDialog.Builder(this)
+                .setTitle("Externer Player")
+                .setSingleChoiceItems(names.toArray(new String[0]), Math.max(0, sel), (d, which) -> {
+                    getSharedPreferences(PREFS, MODE_PRIVATE).edit()
+                            .putString("pref_player", pkgs.get(which)).apply();
+                    Toast.makeText(this, "Player: " + names.get(which), Toast.LENGTH_SHORT).show();
+                    d.dismiss();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
     }
 
     @Override
     protected void onResume() {
         super.onResume();
         vpnRunning = isVpnRunning();
-        if (btnVpn != null) btnVpn.setText(vpnRunning ? "Proxy: AN" : "Proxy: AUS");
         if (adapter != null) applyFilter(lastQuery); // Favoriten-Liste frisch halten
     }
 

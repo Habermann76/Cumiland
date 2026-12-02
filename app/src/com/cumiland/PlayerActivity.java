@@ -284,6 +284,18 @@ public class PlayerActivity extends Activity implements Player.Listener {
 
     private void handOffExternal() {
         if (streamUrl == null) return;
+        // Vom User in den Einstellungen gewaehlter Player hat Vorrang
+        String pref = getSharedPreferences("cumiland", MODE_PRIVATE).getString("pref_player", "");
+        if (pref != null && !pref.isEmpty()) {
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW);
+                i.setDataAndType(Uri.parse(streamUrl), "video/*");
+                i.setPackage(pref);
+                i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+                startActivity(i);
+                return;
+            } catch (Exception ignored) {}
+        }
         try {
             Intent i = new Intent(Intent.ACTION_VIEW);
             i.setDataAndType(Uri.parse(streamUrl), "video/*");
