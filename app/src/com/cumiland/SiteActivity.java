@@ -55,6 +55,7 @@ public class SiteActivity extends Activity {
     private ProxyManager pm;
 
     private TextView statusView;
+    private TextView cursorView;
     private GridView grid;
     private GridAdapter adapter;
     private Button btnCats, btnVids, btnOpen, btnReload, btnFav, btnSearch;
@@ -109,8 +110,17 @@ public class SiteActivity extends Activity {
         statusView.setTextColor(C_DIM);
         statusView.setTextSize(12);
         statusView.setGravity(Gravity.CENTER);
-        statusView.setPadding(0, 2, 0, 6);
+        statusView.setPadding(0, 2, 0, 2);
         root.addView(statusView);
+
+        cursorView = new TextView(this);
+        cursorView.setTextColor(Color.rgb(255, 140, 0));
+        cursorView.setTextSize(14);
+        cursorView.setGravity(Gravity.CENTER);
+        cursorView.setSingleLine(true);
+        cursorView.setEllipsize(android.text.TextUtils.TruncateAt.END);
+        cursorView.setPadding(0, 0, 0, 4);
+        root.addView(cursorView);
 
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
@@ -191,6 +201,18 @@ public class SiteActivity extends Activity {
         showCategories = cats;
         adapter.notifyDataSetChanged();
         grid.setNumColumns(3);
+    }
+
+    /** Oranger Auswahlrahmen fuer fokussierte Kacheln. */
+    private android.graphics.drawable.GradientDrawable frameDrawable() {
+        android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
+        d.setColor(C_PANEL);
+        d.setStroke((int) (5 * getResources().getDisplayMetrics().density), C_BTN_FOCUS);
+        return d;
+    }
+
+    private android.graphics.drawable.ColorDrawable flatDrawable(int color) {
+        return new android.graphics.drawable.ColorDrawable(color);
     }
 
     /** Kategorien-Button: vorhandene Kacheln zeigen, sonst Site-Index laden. */
@@ -410,10 +432,12 @@ public class SiteActivity extends Activity {
                 t.setText(" " + c.name + " ");
                 t.setTextColor(C_TEXT);
             }
-            // Expliziter Fokus-Style (Selector allein ist auf TV zu schwach)
+            // Auswahlrahmen (orangener Rahmen) + Titel in der Cursor-Zeile
+            final String label = t.getText().toString().trim();
             t.setOnFocusChangeListener((v, has) -> {
-                v.setBackgroundColor(has ? C_BTN_FOCUS : C_PANEL);
+                v.setBackground(has ? frameDrawable() : flatDrawable(C_PANEL));
                 ((TextView) v).setTextColor(has ? Color.BLACK : defaultCatColor(pos));
+                if (has) cursorView.setText("\u25B6 " + label);
             });
             return t;
         }
@@ -458,8 +482,10 @@ public class SiteActivity extends Activity {
                 iv.setBackgroundColor(C_BTN);
                 tt.setText("  Weiter laden ...  ");
                 tt.setTextColor(Color.rgb(255, 140, 0));
-                cell.setOnFocusChangeListener((vw, has) ->
-                        vw.setBackgroundColor(has ? C_BTN_FOCUS : C_PANEL));
+                cell.setOnFocusChangeListener((vw, has) -> {
+                    vw.setBackground(has ? frameDrawable() : flatDrawable(C_PANEL));
+                    if (has) cursorView.setText("\u25B6 Weiter laden ...");
+                });
                 return cell;
             }
             SiteScraper.Video v = videos.get(pos);
@@ -473,8 +499,11 @@ public class SiteActivity extends Activity {
                 iv.setImageDrawable(null);
                 loadThumb(iv, v.thumbUrl);
             }
-            cell.setOnFocusChangeListener((vw, has) ->
-                    vw.setBackgroundColor(has ? C_BTN_FOCUS : C_PANEL));
+            final String vtitle = v.title;
+            cell.setOnFocusChangeListener((vw, has) -> {
+                vw.setBackground(has ? frameDrawable() : flatDrawable(C_PANEL));
+                if (has) cursorView.setText("\u25B6 " + vtitle);
+            });
             return cell;
         }
 
