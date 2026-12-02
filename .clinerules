@@ -13,3 +13,17 @@ Kurzfassung:
 - Nach Änderungen: Build → Install → per uiautomator/logcat verifizieren.
 - AIDL unter `app\src\de\blinkt\openvpn\api\` nicht von Hand editieren
   (Quelle: offizielle ics-openvpn remoteExample).
+
+## Pflichtlektüre-Bereiche in AGENTS.md (je nach Aufgabe)
+
+- **„Funktionierende Methoden"**: CF/JS → Auto Web-Scrape,
+  Alter-Gates → WebView, Thumbnail-Clips → looksPlayable-Filter.
+  Bevor ein neuer Ansatz gebaut wird: erst prüfen, ob eine
+  bewährte Methode das schon löst.
+- **„Baustellen / Offene Punkte"**: was noch nicht funktioniert
+  (AWM `/out/`-Videos nur extern, Cam/Debrid-Sites, Geo-Block-
+  Restfälle) — nicht als „kaputt" melden, wenn dort gelistet.
+- **„TV-Fallen" + „Konventionen"**: immer relevant (Fokus-Diebe,
+  GridView-Typen, ENTER-Suche, Proxy-Tunnel vs. WebView-SSL).
+- **Änderungen am Player**: hnav/cnav-Fokusliste pflegen,
+  OK darf NIE externen Player öffnen (VLC-Falle, siehe AGENTS.md).

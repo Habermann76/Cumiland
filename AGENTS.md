@@ -53,14 +53,37 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
 - `AutoGeo` — auto_mode (off/proxy/vpn) + auto_country (any/us/de/nl/gb/fr),
   Block-Erkennung (403/451/CF/captcha), OVPN-Profil-Match, ip-api.com
   Exit-Land-Verifikation.
-- `PlayerActivity` — ExoPlayer (Media3) mit 30–120s Zeit-Puffer,
-  OK=Play/Pause, MediaController (D-Pad spulen), Fallback-Kette:
-  ExoPlayer→externer Player (Einstellung)→WebActivity.
-- `StreamResolver` — direkter mp4/m3u8-Extrakt aus Video-Seite +
-  Player-iFrames (max. 3), Score-basierte Kandidatenwahl
-  (Signatur-Token+, HQ−, m3u8+).
+- `PlayerActivity` — ExoPlayer (Media3), Kodi-artige Steuerleiste Unten:
+  Symbol-Row (⏪ ◀◀ ■ ▶▶ ⏩ ↗ ☰ ✕) + SeekBar + Zeit, erscheint bei jeder
+  Taste (auto-aus ~4s), vertikale Fokus-Navigation ist MANUELL
+  (hnav/cnav über alle Controls — DPAD hoch/runter wird sonst als
+  Lautstärke abgefangen BEVOR die Fokus-Suche läuft!).
+  OK=Play/Pause NUR — kein Long-Press-EXTERNAL mehr (EXT-Button fiel
+  Focus bei auto-aus → OK öffnete VLC; Fokus-Klau-Falle!).
+  Fallback-Kette: Fehler → sichtbarer Fehlertext + ↗-Button →
+  externer Player → WebActivity. „Videoquelle waehlen"-Dialog bei
+  mehreren Kandidaten (MP4/HLS/Player-Label mit Auflösung),
+  BACK bricht ab → WebView.
+- `StreamResolver` — direkter mp4/m3u8-Extrakt + Player-iFrames,
+  `resolveAll` liefert ALLE Kandidaten. `looksPlayable`-Filter:
+  preview/teaser/thumbs/sprite-Pfade, `.mp4/`-als-Verzeichnis,
+  Template-URLs ({username}, favicon) = KEINE Streams (Früher wurden
+  Thumbnail-Clips als „Stream" verkauft!). Scoring: signierte
+  Token-URLs +, Image-Hosts (images./thumbs.) −, Video-Hosts +.
+- `WebScrapeActivity` — Auto Web-Scrape (seit fd784e5): lädt Seite in
+  WebView (JS/CF/Age-Gate lösen sich selbst), extrahiert per DOM-JS
+  `{v:[{u,t,s}],c:[{u,t}]}` (img-Anker=Video, /category/-artige
+  Pfade=Kategorien, /out/-Redirects=Video). Startet AUTOMATISCH bei
+  jedem Scrape-Fehler (Site/Kategorie/Suche), ~35s Budget,
+  Ergebnis → `parseWebScrape` → `applyResult` (Status: „| Auto
+  Web-Scrape"). WICHTIG: stoppt eigenen Proxy-Tunnel während des
+  Scrapes (toter Proxy = SSL-Fehler im WebView!) und startet ihn in
+  onDestroy wieder (`restoreTunnel`).
 - `WebActivity` — WebView mit Ad-Redirect-Block (fremde Hauptframe-
-  Domains werden abgefangen; malvertising wie „hello."-Seiten).
+  Domains werden abgefangen; malvertising wie „hello."-Seiten),
+  PLAYER-Bridge (schwebender ▶-Button bei video-Quellen → Auswahl →
+  PlayerActivity), TvCursor (MENU/Farbtasten, Edge-Scroll per JS,
+  Hover-dann-Klick).
 - `GlobalSearchActivity` — parallele Suche über alle Sites (16 Threads),
   Trefferzahlen pro Anbieter, Vorschau-Thumbnails, Suchbegriffe.
 - `ApkProvider`/`AppCatalog` — APK-Download (eigener HTTP-Download mit
@@ -95,13 +118,57 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
   sonst frisst ENTER den Umbruch (MultiLine-Falle, passierte bei
   MainActivity-Suchfeld).
 
+## Entwicklungsstand (Stand 2026-12-02, Commit fd784e5)
+
+**220-Site-Sweep (sweep.py, Results in sweep_results.json /
+site-status.json / sweep_report.py):**
+- ✅ 126 ok · ⛔ 5 geo (85po, SpankBang, XTapes, AllPornStream,
+  AmatuerTV) · 🔒 0 login · 💥 55 broken · ∅ 7 empty
+- Site-Liste zeigt Marker: `[GEO]`, `[LEER]`, `[DOWN]` (UserStore
+  lernt bei jedem Scrape mit).
+- Playback: ~36 direkte Streams, Rest via WebView-Fallback.
+
+## Funktionierende Methoden (bewährt — wiederverwenden!)
+
+- **CF/JS-Schutz** → Auto Web-Scrape (WebView rendert, DOM-Extraktion).
+  Die private IP passiert CF — deshalb stoppt WebScrape den Proxy-
+  Tunnel. Umgekehrt: für Geo-Blocks Auto-Modus (Proxy/VPN).
+- **Video-Seiten ohne Direkt-Stream** → StreamResolver.resolveAll +
+  Quellenauswahl-Dialog; Player-iFrames als Fallback.
+- **Alters-Gates/Captcha** → WebView öffnet sich selbst (Bunny-Shield
+  löst sich im WebView), PLAYER-Bridge findet video-Quellen.
+- **AWM-Netz** → Web-Scrape liefert Kategorien; Videos sind `/out/`-
+  Redirects zu externen Tubes → WebView-Fallback spielt dort ab.
+- **Thumbnail-Clips als „Stream"** → IMMER `looksPlayable`-Filter
+  (preview/thumbs/sprite/`.mp4/`-Dir) — sonst spielt der Player
+  10-Sekunden-Vorschau statt Video.
+
+## Baustellen / Offene Punkte
+
+- **~55 broken Sites**: ~30× AWM (jetzt per Web-Scrape teils nutzbar,
+  aber Videos nur extern), JS-Cam-Sites (BongaCams/Stripchat — Login/
+  Abo), Debrid-only (Noodlemagazine, SeaPorn), tote Domains,
+  Diagnose-Einträge (IP-TEST/PROXY-CHECK).
+- **Geo-Sites**: Auto-Modus (Proxy/VPN) vorhanden, aber OVPN-API-
+  Freigabe im OpenVPN-Dialog muss einmalig bestätigt werden;
+  Belka-Profile brauchen Credentials.
+- **AWM `/out/`-Videos**: Redirect-Ziel wechselt (fte.com,
+  analvids.com …) — WebView spielt, aber kein interner Stream.
+- **Globale Suche**: HTTP-only (kein Web-Scrape — zu langsam für
+  220 Sites); pro-Site-Suche nutzt Auto Web-Scrape.
+- **Player-Steuerung**: Fokus-Navigation manuell verdrahtet —
+  neue Controls müssen in die hnav/cnav-Liste aufgenommen werden.
+- **Sweep-Artefakte** im Repo-Root (sweep.py, sweep_results.json,
+  sweep_all.json, out/) — teils gitignored, bei Bedarf aufräumen.
+
 ## Bekannte Limitationen
 
 - OVPN: Nur EIN VPN gleichzeitig (Android-Limit) — Auto-VPN stoppt
-  den eigenen Proxy-Tunnel automatisch.
+  den eigenen Proxy-Tunnel automatisch; WebScrapeActivity macht
+  dasselbe für den eigenen Tunnel und stellt ihn danach wieder her.
 - Belka-Profile brauchen auth-user-pass → einmalig Credentials in der
   OpenVPN-App (Creds: `C:\Users\haber\OpenVPN\belka-auth.txt`).
-- Bunny-Shield/Cloudflare-PoW-Challenges sind für den Scraper nicht
-  lösbar — IP-Reputation entscheidet (Proxy/Auto-Modus hilft).
+- Bunny-Shield/Cloudflare-PoW-Challenges: für HTTP-Scraper nicht
+  lösbar — Web-Scrape (WebView) oder IP-Reputation (Auto-Modus).
 - Free-Proxies churnen stark (~97% tot) — „X bereit" im Status ist
   der reale-tested-Stand.
