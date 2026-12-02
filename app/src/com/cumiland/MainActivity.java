@@ -458,6 +458,7 @@ public class MainActivity extends Activity {
                 "Eigene Proxies ...",
                 "Externer Player ...",
                 "Sites-URL ...",
+                "Globale Suche ...",
                 "Suchbegriffe ..."
         };
         new AlertDialog.Builder(this)
@@ -477,7 +478,8 @@ public class MainActivity extends Activity {
                         case 3: editProxies(); break;
                         case 4: pickExternalPlayer(); break;
                         case 5: editSitesUrl(); break;
-                        case 6: editSearchTerms(); break;
+                        case 6: startActivity(new Intent(this, GlobalSearchActivity.class)); break;
+                        case 7: editSearchTerms(); break;
                     }
                 })
                 .show();

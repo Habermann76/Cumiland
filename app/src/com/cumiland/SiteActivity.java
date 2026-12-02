@@ -263,7 +263,13 @@ public class SiteActivity extends Activity {
                 videos.clear(); videos.addAll(r.videos);
                 nextUrl = r.nextUrl;
                 currentLabel = label;
-                if (r.searchTemplate != null) lastTemplate = r.searchTemplate;
+                if (r.searchTemplate != null) {
+                    lastTemplate = r.searchTemplate;
+                    // Template global cachen - die Global-Suche nutzt es ohne
+                    // erst die Homepage erneut scrapen zu muessen
+                    getSharedPreferences("cumiland", MODE_PRIVATE).edit()
+                            .putString("stpl_" + siteUrl, r.searchTemplate).apply();
+                }
                 // Beim Reinzoomen (Kategorie/Suche/Weiter) direkt Videos zeigen,
                 // wenn vorhanden - nur der erste Seitenaufruf startet in Kategorien
                 if (forceVideos || (pushHistory && !videos.isEmpty())) showCategories = false;

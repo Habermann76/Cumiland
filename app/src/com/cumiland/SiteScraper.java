@@ -287,6 +287,26 @@ public class SiteScraper {
         return r;
     }
 
+    /**
+     * Schnelle Variante fuer die Global-Suche: Template (falls gecacht)
+     * plus nur der erste Fallback - hoechstens 2 Requests pro Site.
+     */
+    public static Result quickSearch(String siteUrl, String term, String template, ProxyManager pm) {
+        List<String> candidates = new ArrayList<>();
+        if (template != null && template.contains("{q}")) {
+            candidates.add(template.replace("{q}", enc(term)));
+        }
+        List<String> f = fallbackSearchUrls(siteUrl, term);
+        if (!f.isEmpty()) candidates.add(f.get(0));
+        for (String u : candidates) {
+            Result r = scrape(u, pm);
+            if (r.ok) return r;
+        }
+        Result r = new Result();
+        r.error = "keine Suchergebnisse";
+        return r;
+    }
+
     /** Nur die URL bauen (Template oder erster Fallback) - fuer History. */
     public static String searchUrl(String siteUrl, String term, String template) {
         if (template != null && template.contains("{q}"))
