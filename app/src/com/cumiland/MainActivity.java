@@ -186,10 +186,8 @@ public class MainActivity extends Activity {
         });
 
         // Spenden-Hinweis einmalig beim Start (wegklickbar, Settings wiederholbar)
-        if (!sp.getBoolean("donate_seen", false)) {
-            sp.edit().putBoolean("donate_seen", true).apply();
-            ui.postDelayed(() -> DonateDialog.show(MainActivity.this), 2000);
-        }
+        // Spenden-Hinweis bei jedem Start (kurz, auto-dismiss ~6s)
+        ui.postDelayed(() -> DonateDialog.show(MainActivity.this), 2000);
     }
 
     /** TV-tauglicher Fokus-Style: orangener Hintergrund + dunkle Schrift bei Fokus. */
