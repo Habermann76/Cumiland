@@ -1,8 +1,7 @@
-out/
-android-sdk/
-cmdtools.zip
-cumination-src/
-easysstun/
-sites.json
-extract_sites.py
-screen.png
+__pycache__/
+fail_*.xml
+sweep_log.txt
+sweep_*results*.json
+sweep_one.json
+sweep_test.json
+sweep_sites.json
