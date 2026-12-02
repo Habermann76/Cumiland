@@ -311,8 +311,8 @@ public class SiteScraper {
     private static boolean looksLikeCategory(String t) {
         if (t.length() > 40) return false;
         if (t.matches(".*[.!?].*")) return false;
-        // Verben/Werbung filtern
-        if (t.matches("(?i).*(login|sign|register|subscribe|advert|cookie|privacy|terms|contact|about|dmca|2257|report).*") ) return false;
+        // Verben/Werbung/Navigation filtern (Wortgrenzen, sonst "Homemade" etc.)
+        if (t.matches("(?i).*\\b(login|log in|sign|signup|register|subscribe|advert|cookie|privacy|terms|contact|about|dmca|2257|report|upload|home|join|member|premium|faq|help|billing|earn|webmaster|rss|sitemap|logout|account|dashboard|message|notification|favorite|history|settings|search|such|language|translate|video|categories)\\b.*") ) return false;
         return t.length() >= 2;
     }
 
