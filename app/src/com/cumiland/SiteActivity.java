@@ -346,6 +346,14 @@ public class SiteActivity extends Activity {
         startActivity(i);
     }
 
+    /** Video antippen: erst direkter Player (werbefrei), Fallback = WebView-Seite. */
+    private void openVideo(String url, String title) {
+        Intent i = new Intent(this, PlayerActivity.class);
+        i.putExtra("url", url);
+        i.putExtra("title", title == null ? "" : title);
+        startActivity(i);
+    }
+
     private void onItem(int pos) {
         if (showCategories) {
             int termCount = searchTerms.size();
@@ -367,7 +375,7 @@ public class SiteActivity extends Activity {
         } else {
             if (pos < videos.size()) {
                 SiteScraper.Video v = videos.get(pos);
-                openWeb(v.pageUrl, v.title);
+                openVideo(v.pageUrl, v.title);
             } else if (nextUrl != null && pos == videos.size()) {
                 loadMore();
             }

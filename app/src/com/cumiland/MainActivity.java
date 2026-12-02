@@ -186,10 +186,9 @@ public class MainActivity extends Activity {
         list.setOnItemClickListener((p, v, pos, id) -> {
             Site s = shown.get(pos);
             if (s.id.startsWith("favvideo|")) {
-                Intent i = new Intent(this, WebActivity.class);
+                Intent i = new Intent(this, PlayerActivity.class);
                 i.putExtra("url", s.url);
                 i.putExtra("title", s.title);
-                i.putExtra("region", s.region);
                 startActivity(i);
             } else {
                 Intent i = new Intent(this, SiteActivity.class);
