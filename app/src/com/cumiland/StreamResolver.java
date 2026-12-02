@@ -174,7 +174,9 @@ public class StreamResolver {
         if (path.matches(".*\\.(jpg|jpeg|png|gif|webp)$")) return false;
         // Preview/Teaser-Dateinamen (xvideos: preview.mp4, 3movs: preview.mp4)
         if (path.matches("(?i).*/[^/]*(preview|teaser|trailer|sample|highlight|thumb)[^/]*\\.(mp4|webm|m3u8)$")) return false;
-        if (path.matches("(?i).*/(thumbs?|preview|sprite|poster|teaser|trailer|sample|highlight|gif)s?/.*")) return false;
+        // trailer NUR als Dateiname filtern - /trailer/ als Encode-Ordner
+        // (flixcdn/AWM-Netz) ist das Hauptvideo, nicht der Trailer
+        if (path.matches("(?i).*/(thumbs?|preview|sprite|poster|teaser|sample|highlight|gif)s?/.*")) return false;
         return true;
     }
 

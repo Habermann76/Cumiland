@@ -153,14 +153,16 @@ public class UserStore {
 
     // ---------- Site-Status (Geo/Login/Defekt - "was funktioniert") ----------
 
-    /** Status-Werte: ok | geo | login | broken | empty | noscript */
+    /** Status-Werte: ok | geo | login | broken | empty | noscript | ws */
     public static final String ST_OK = "ok";
     public static final String ST_GEO = "geo";
     public static final String ST_LOGIN = "login";
     public static final String ST_BROKEN = "broken";
     public static final String ST_EMPTY = "empty";
+    public static final String ST_WS = "ws"; // nur per Auto Web-Scrape nutzbar
 
     private static final String K_SITESTATUS = "site_status";
+    private static final String K_SITEMETHOD = "site_method";
     private static volatile boolean assetLoaded;
 
     /** Kurzes Markierungspraefix fuer die Site-Liste. */
@@ -171,6 +173,7 @@ public class UserStore {
             case ST_LOGIN: return "[LOGIN] ";
             case ST_BROKEN: return "[DOWN] ";
             case ST_EMPTY: return "[LEER] ";
+            case ST_WS: return "[WS] ";
             default: return "";
         }
     }
@@ -199,6 +202,11 @@ public class UserStore {
     public static synchronized void noteScrapeResult(Context c, String siteId,
                                                      int videos, int cats, String error) {
         if (siteId == null || siteId.startsWith("fav")) return;
+        if ("webscrape".equals(error)) {
+            // Auto Web-Scrape hat geliefert -> eigener Status-Marker
+            if (videos > 0 || cats > 0) setSiteStatus(c, siteId, ST_WS);
+            return;
+        }
         if (error != null) {
             String e = error.toLowerCase();
             if (e.contains("403") || e.contains("451") || e.contains("forbidden")
@@ -217,6 +225,27 @@ public class UserStore {
         }
         if (videos <= 0 && cats <= 0) setSiteStatus(c, siteId, ST_EMPTY);
         else setSiteStatus(c, siteId, ST_OK);
+    }
+
+    // ---------- Site-Methode (Welcher Ladeweg funktioniert) ----------
+
+    /** methods: "scrape" (HTML) | "ws" (Auto Web-Scrape) | "geo" (Auto-Modus) */
+    public static synchronized String getSiteMethod(Context c, String siteId) {
+        if (siteId == null) return null;
+        try {
+            JSONObject o = new JSONObject(sp(c).getString(K_SITEMETHOD, "{}"));
+            String v = o.optString(siteId, null);
+            return v == null || v.isEmpty() ? null : v;
+        } catch (Exception e) { return null; }
+    }
+
+    public static synchronized void setSiteMethod(Context c, String siteId, String method) {
+        if (siteId == null || method == null) return;
+        try {
+            JSONObject o = new JSONObject(sp(c).getString(K_SITEMETHOD, "{}"));
+            o.put(siteId, method);
+            sp(c).edit().putString(K_SITEMETHOD, o.toString()).apply();
+        } catch (Exception ignored) {}
     }
 
     /** Einmalig die mitgelieferte site-status.json (Sweep-Ergebnisse) einspielen. */

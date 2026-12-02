@@ -35,6 +35,9 @@ import java.util.List;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.Executors;
 
+import org.json.JSONArray;
+import org.json.JSONObject;
+
 import de.blinkt.openvpn.api.APIVpnProfile;
 
 /**
@@ -109,7 +112,14 @@ public class SiteActivity extends Activity {
         pm = ProxyManager.get(this);
         searchTerms.addAll(UserStore.getSearchTerms(this));
         buildUi();
-        load(siteUrl, siteTitle == null ? siteUrl : siteTitle, false);
+        // Gelernt: Site braucht Auto Web-Scrape -> direkt starten,
+        // den zum Scheitern verurteilten HTML-Scrape ueberspringen
+        if ("ws".equals(UserStore.getSiteMethod(this, siteId))) {
+            wsTried.add(siteUrl);
+            startWebScrape(siteUrl, siteTitle == null ? siteUrl : siteTitle, false, siteUrl);
+        } else {
+            load(siteUrl, siteTitle == null ? siteUrl : siteTitle, false);
+        }
     }
 
     // ---------- UI ----------
@@ -278,17 +288,26 @@ public class SiteActivity extends Activity {
                 loading = false;
                 if (r.error != null && r.videos.isEmpty() && r.categories.isEmpty()) {
                     pendingMode = null;
-                    if (maybeAuto(r.error)) return; // Auto-Modus laeuft
-                    UserStore.noteScrapeResult(this, siteId, 0, 0, r.error);
-                    statusView.setText("Fehler: " + r.error
-                            + " - Auto Web-Scrape laeuft (oeffnet Seite im Hintergrund) ...");
-                    Toast.makeText(this, "Auto Web-Scrape: Seite wird im Hintergrund"
-                            + " geladen und ausgelesen ...", Toast.LENGTH_LONG).show();
-                    // Automatisch WebView-Scrape (loest JS/CF/layout-Probleme),
-                    // bei Misserfolg danach das WebView-Angebot
+                    wsError = r.error;
                     // historyUrl = Ziel-URL des Jobs (Kategorie/Suche/Seite)
-                    String target = historyUrl != null ? historyUrl : currentUrl();
-                    startWebScrape(target, label, pushHistory, historyUrl);
+                    final String target = historyUrl != null ? historyUrl : currentUrl();
+                    // Erst pruefen, ob ueberhaupt Internet da ist -
+                    // sonst sind Web-Scrape/Auto-Versuche sinnlos
+                    statusView.setText("pruefe Internet ...");
+                    new Thread(() -> {
+                        boolean net = internetUp();
+                        ui.post(() -> {
+                            if (!net) {
+                                String msg = ProxyVpnService.tunnelActive
+                                        ? "kein Internet - Proxy-Tunnel evtl. das Problem?"
+                                        : "kein Internet erreichbar";
+                                statusView.setText("Fehler: " + r.error + " - " + msg);
+                                Toast.makeText(this, msg, Toast.LENGTH_LONG).show();
+                                return;
+                            }
+                            continueAfterFail(r, target, label, pushHistory, historyUrl);
+                        });
+                    }, "netcheck").start();
                     return;
                 }
                 applyResult(r, label, pushHistory, historyUrl);
@@ -296,9 +315,50 @@ public class SiteActivity extends Activity {
         }, "scrape").start();
     }
 
+    /** Internet-Check: zwei unabhaengige Endpunkte, direkt (kein Proxy). */
+    private boolean internetUp() {
+        String[] probes = {
+                "https://api.ipify.org",
+                "http://ip-api.com/json/?fields=status"
+        };
+        for (String u : probes) {
+            java.net.HttpURLConnection c = null;
+            try {
+                c = (java.net.HttpURLConnection) new java.net.URL(u).openConnection();
+                c.setConnectTimeout(5000);
+                c.setReadTimeout(5000);
+                c.setRequestProperty("User-Agent", "Cumiland/1.0");
+                if (c.getResponseCode() < 500) { c.disconnect(); return true; }
+            } catch (Exception ignored) {
+            } finally { if (c != null) c.disconnect(); }
+        }
+        return false;
+    }
+
+    /** Nach Internet-Check: Web-Scrape -> Auto-Modus -> WebView-Angebot. */
+    private void continueAfterFail(SiteScraper.Result r, String target, String label,
+                                   boolean pushHistory, String historyUrl) {
+        // 1) Auto Web-Scrape (schnell, loest JS/CF) - einmal pro URL
+        if (wsTried.add(target)) {
+            statusView.setText("Fehler: " + r.error
+                    + " - Auto Web-Scrape laeuft (oeffnet Seite im Hintergrund) ...");
+            Toast.makeText(this, "Auto Web-Scrape: Seite wird im Hintergrund"
+                    + " geladen und ausgelesen ...", Toast.LENGTH_LONG).show();
+            startWebScrape(target, label, pushHistory, historyUrl);
+            return;
+        }
+        // 2) Auto-Modus (Geo-Block -> Proxy/VPN)
+        if (maybeAuto(r.error)) return;
+        UserStore.noteScrapeResult(this, siteId, 0, 0, r.error);
+        statusView.setText("Fehler: " + r.error);
+        ui.postDelayed(() -> offerWebView(r.error), 600);
+    }
+
     /** Scrape-Ergebnis (HTML- oder WebView-Scrape) in die Ansicht uebernehmen. */
     private void applyResult(SiteScraper.Result r, String label,
                              boolean pushHistory, String historyUrl) {
+        // Lernt die funktionierende Methode pro Site (scrape/ws/geo)
+        boolean viaAuto = autoAttempts > 0;
         autoAttempts = 0;
         autoTriedDirect = false;
         cats.clear(); cats.addAll(r.categories);
@@ -325,12 +385,19 @@ public class SiteActivity extends Activity {
                 label, showCategories));
         String shown = historyUrl != null ? historyUrl
                 : (r.finalUrl != null ? r.finalUrl : siteUrl);
-        UserStore.noteScrapeResult(this, siteId, videos.size(), cats.size(), null);
+        UserStore.noteScrapeResult(this, siteId, videos.size(), cats.size(),
+                "webscrape".equals(r.error) ? r.error : null);
+        if (siteId != null) {
+            UserStore.setSiteMethod(this, siteId,
+                    "webscrape".equals(r.error) ? "ws" : (viaAuto ? "geo" : "scrape"));
+        }
         statusView.setText(label + " | " + videos.size() + " Videos, " + cats.size() + " Kategorien"
                 + (ProxyVpnService.tunnelActive ? " | VPN" : "")
                 + (r.error == null ? "" : " | Auto Web-Scrape")
                 + "\n" + shown);
         adapter.notifyDataSetChanged();
+        // Globale App-Sprache: Titel uebersetzen (async, mutiert Felder)
+        Translator.translateResult(this, r, () -> ui.post(adapter::notifyDataSetChanged));
     }
 
     // ---------- Auto-Modus (Geo-Block -> Proxy/VPN) ----------
@@ -356,6 +423,7 @@ public class SiteActivity extends Activity {
             return true;
         }
         if (AutoGeo.MODE_PROXY.equals(mode)) runAutoProxy();
+        else if (AutoGeo.MODE_OPAL.equals(mode)) runAutoOpal();
         else runAutoVpn();
         return true;
     }
@@ -491,6 +559,107 @@ public class SiteActivity extends Activity {
         }
     }
 
+    // --- Auto-Opal (GL.iNet Router-VPN, networkweit) ---
+
+    private void runAutoOpal() {
+        if (!OpalManager.isConfigured(this)) {
+            autoFailed("Opal-Passwort nicht gesetzt (Einstellungen > Opal Router)");
+            return;
+        }
+        // Router-VPN ist netzwerkweit - eigenen Proxy-Tunnel stoppen
+        if (ProxyVpnService.tunnelActive) {
+            Intent i = new Intent(this, ProxyVpnService.class);
+            i.setAction(ProxyVpnService.ACTION_STOP);
+            startService(i);
+        }
+        statusView.setText("Auto-Opal: verbinde mit Router ...");
+        new Thread(() -> {
+            OpalManager op = new OpalManager(this);
+            OpalManager.ExitCandidate orig = null;
+            List<OpalManager.ExitCandidate> cands;
+            try {
+                // Tunnel waehlen: erster enabled, sonst erster
+                JSONArray tunnels = op.tunnels();
+                JSONObject tun = null;
+                for (int i = 0; i < tunnels.length(); i++) {
+                    JSONObject t = tunnels.optJSONObject(i);
+                    if (t == null) continue;
+                    if (tun == null || t.optBoolean("enabled")) tun = t;
+                    if (t.optBoolean("enabled")) break;
+                }
+                if (tun == null) throw new Exception("kein VPN-Tunnel auf dem Router");
+                int tid = tun.optInt("tunnel_id", -1);
+                JSONObject via = tun.optJSONObject("via");
+                orig = new OpalManager.ExitCandidate();
+                orig.tunnelId = tid;
+                orig.origEnabled = tun.optBoolean("enabled", true);
+                if (via != null) {
+                    orig.origType = via.optString("type", "");
+                    orig.origGroupId = via.optInt("group_id", -1);
+                    orig.origClientId = via.optInt("client_id", -1);
+                }
+                cands = op.collectCandidates(AutoGeo.getCountry(this), tid);
+            } catch (Exception e) {
+                ui.post(() -> autoFailed("Opal: " + (e.getMessage() != null ? e.getMessage() : "Verbindung fehlgeschlagen")));
+                return;
+            }
+            if (cands.isEmpty()) {
+                ui.post(() -> autoFailed("Opal: keine OVPN-Exits gefunden"));
+                return;
+            }
+            // Max 4 Kandidaten - jeder Versuch kann ~35s dauern
+            int tried = 0;
+            for (OpalManager.ExitCandidate c : cands) {
+                if (tried >= 4) break;
+                tried++;
+                ui.post(() -> statusView.setText("Auto-Opal: versuche " + c.name
+                        + (c.isTcp() ? " [TCP]" : "") + " ..."));
+                try {
+                    op.setTunnelViaOpenVpn(c.tunnelId, c.groupId, c.clientId);
+                    // Toggle off/on fuer Reconnect
+                    op.setTunnelEnabled(c.tunnelId, false);
+                    Thread.sleep(2500);
+                    op.setTunnelEnabled(c.tunnelId, true);
+                    // Warten bis status==1 (max ~35s)
+                    long deadline = System.currentTimeMillis() + 35000;
+                    boolean up = false;
+                    while (System.currentTimeMillis() < deadline) {
+                        JSONArray st = op.vpnStatus();
+                        for (int i = 0; i < st.length(); i++) {
+                            JSONObject t = st.optJSONObject(i);
+                            if (t != null && t.optInt("tunnel_id", -1) == c.tunnelId
+                                    && t.optInt("status", 0) == 1) { up = true; break; }
+                        }
+                        if (up) break;
+                        Thread.sleep(1500);
+                    }
+                    if (!up) continue;
+                    Thread.sleep(2000); // Routing braucht einen Moment
+                    String want = AutoGeo.getCountry(this);
+                    String got = AutoGeo.checkExitCountry();
+                    boolean ok = "any".equals(want) || got == null
+                            || want.equalsIgnoreCase(got);
+                    if (!ok) continue;
+                    final String fn = c.name;
+                    ui.post(() -> {
+                        autoRunning = false;
+                        Toast.makeText(this, "Opal verbunden: " + fn
+                                + (got != null ? " (" + got + ")" : ""), Toast.LENGTH_LONG).show();
+                        retryLast();
+                    });
+                    return;
+                } catch (Exception e) { /* naechster Kandidat */ }
+            }
+            // Alles fehlgeschlagen - Original-Tunnel wiederherstellen
+            try {
+                if (orig.origGroupId > 0 && "openvpn".equals(orig.origType))
+                    op.setTunnelViaOpenVpn(orig.tunnelId, orig.origGroupId, orig.origClientId);
+                op.setTunnelEnabled(orig.tunnelId, orig.origEnabled);
+            } catch (Exception ignored) { }
+            ui.post(() -> autoFailed("kein Opal-Exit verbunden"));
+        }, "auto-opal").start();
+    }
+
     /** Wartet auf CONNECTED, prueft Exit-Land, sonst naechstes Profil. */
     private void watchVpnConnect(final APIVpnProfile p) {
         new Thread(() -> {
@@ -549,11 +718,14 @@ public class SiteActivity extends Activity {
                 String json = data.getStringExtra(WebScrapeActivity.RESULT_ITEMS);
                 SiteScraper.Result r = parseWebScrape(json);
                 if (r != null && (!r.videos.isEmpty() || !r.categories.isEmpty())) {
+                    wsTried.remove(wsUrl); // URL darf beim naechsten Mal wieder
                     applyResult(r, wsLabel, wsPush, wsHistUrl);
                     return;
                 }
             }
-            // Web-Scrape hat nichts geliefert -> klassisches WebView-Angebot
+            // Web-Scrape hat nichts geliefert -> Auto-Modus (Geo),
+            // danach das WebView-Angebot
+            if (wsError != null && maybeAuto(wsError)) return;
             offerWebView("Web-Scrape ohne Ergebnis");
         } else if (requestCode == REQ_OVPN && ovpn != null) {
             ovpn.onPermissionResult();
@@ -645,9 +817,12 @@ public class SiteActivity extends Activity {
     private String wsLabel;
     private boolean wsPush;
     private String wsHistUrl;
+    private String wsUrl;
+    private String wsError;
+    private final java.util.Set<String> wsTried = new java.util.HashSet<>();
 
     private void startWebScrape(String url, String label, boolean pushHistory, String historyUrl) {
-        wsLabel = label; wsPush = pushHistory; wsHistUrl = historyUrl;
+        wsLabel = label; wsPush = pushHistory; wsHistUrl = historyUrl; wsUrl = url;
         Intent i = new Intent(this, WebScrapeActivity.class);
         i.putExtra(WebScrapeActivity.EXTRA_URL, url);
         i.putExtra(WebScrapeActivity.EXTRA_TITLE,

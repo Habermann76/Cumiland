@@ -3,6 +3,7 @@ package com.cumiland;
 import android.annotation.SuppressLint;
 import android.app.Activity;
 import android.content.Intent;
+import android.graphics.Bitmap;
 import android.graphics.Color;
 import android.os.Bundle;
 import android.os.Handler;
@@ -40,6 +41,9 @@ public class WebScrapeActivity extends Activity {
     private int attempts;
     private boolean extracting;
     private boolean tunnelStopped;   // eigener Proxy-Tunnel war aktiv
+    private boolean descended;       // Kategorie-Seite nachgeladen?
+    private JSONArray firstCats;     // Kategorien der Startseite
+    private String fallbackInner;    // Startseiten-Ergebnis (Fallback)
 
     private static final int MAX_ATTEMPTS = 14;   // ~28s Gesamtbudget
     private static final long POLL_MS = 2000;
@@ -99,6 +103,16 @@ public class WebScrapeActivity extends Activity {
                 .replace("Mobile", "X11; Linux x86_64")
                 .replace("Android", "X11; Linux x86_64"));
         web.setWebViewClient(new WebViewClient() {
+            @Override public void onPageStarted(WebView view, String url, Bitmap favicon) {
+                status.setText("Web-Scrape: lade " + hostOf(url) + " ...");
+            }
+            @Override public void onPageCommitVisible(WebView view, String url) {
+                status.setText("Web-Scrape: Seite sichtbar, warte auf Inhalt ...");
+            }
+            @Override public void onReceivedError(WebView view, int code,
+                    String desc, String url) {
+                status.setText("Web-Scrape: Ladefehler " + code + " - " + desc);
+            }
             @Override public void onPageFinished(WebView view, String url) {
                 attempts = 0;
                 extracting = false;
@@ -118,15 +132,38 @@ public class WebScrapeActivity extends Activity {
         // die direkte Verbindung ist fuer JS/CF-Sites meist die richtige.
         if (ProxyVpnService.tunnelActive) {
             tunnelStopped = true;
+            android.util.Log.i("Cumiland", "webscrape: stoppe Tunnel fuer " + url);
             status.setText("Web-Scrape: stoppe Proxy-Tunnel ...");
             Intent i = new Intent(this, ProxyVpnService.class);
             i.setAction(ProxyVpnService.ACTION_STOP);
             startService(i);
-            ui.postDelayed(() -> { if (web != null) web.loadUrl(url); }, 1500);
+            // Warten bis der Tunnel wirklich unten ist (VPN-Abbau ist async)
+            ui.postDelayed(() -> loadWhenReady(url), 2500);
         } else {
             web.loadUrl(url);
         }
-        ui.postDelayed(this::timeout, 35000);
+        ui.postDelayed(this::timeout, 55000);
+    }
+
+    private int tunnelWaits;
+
+    private void loadWhenReady(String url) {
+        if (web == null || isFinishing()) return;
+        if (ProxyVpnService.tunnelActive && tunnelWaits++ < 8) {
+            ui.postDelayed(() -> loadWhenReady(url), 1000); // noch nicht unten
+            return;
+        }
+        // Nach ~8s trotzdem laden - ein haengender Flag darf den
+        // Scrape nicht ewig blockieren
+        android.util.Log.i("Cumiland", "webscrape loadUrl " + url
+                + " tunnelActive=" + ProxyVpnService.tunnelActive
+                + " waits=" + tunnelWaits);
+        web.loadUrl(url);
+    }
+
+    private static String hostOf(String url) {
+        try { return new java.net.URL(url).getHost(); }
+        catch (Exception e) { return url; }
     }
 
     private final Runnable poll = new Runnable() {
@@ -158,7 +195,34 @@ public class WebScrapeActivity extends Activity {
                 JSONObject j = new JSONObject(inner);
                 int nv = j.optJSONArray("v") != null ? j.getJSONArray("v").length() : 0;
                 int nc = j.optJSONArray("c") != null ? j.getJSONArray("c").length() : 0;
+                // Kategorie-only Landing (AWM-Startseiten): einmal in die
+                // erste Kategorie absteigen und dort die Videos holen
+                if (!descended && nv == 0 && nc >= 3) {
+                    descended = true;
+                    firstCats = j.optJSONArray("c");
+                    fallbackInner = inner; // Startseite bleibt nutzbar
+                    JSONObject c0 = firstCats.optJSONObject(0);
+                    String cu = c0 != null ? c0.optString("u") : "";
+                    if (cu.startsWith("http")) {
+                        status.setText("Web-Scrape: lade Kategorie-Seite ...");
+                        extracting = false;
+                        attempts = 0;
+                        web.loadUrl(cu);
+                        return;
+                    }
+                }
                 if (nv + nc > 0) {
+                    if (descended && firstCats != null) {
+                        if (nv > 0) {
+                            // Startseiten-Kategorien behalten, Videos der
+                            // Kategorie-Seite liefern
+                            j.put("c", firstCats);
+                            inner = j.toString();
+                        } else {
+                            // Kategorie-Seite ohne Videos -> Startseite
+                            inner = fallbackInner;
+                        }
+                    }
                     Intent out = new Intent();
                     out.putExtra(RESULT_ITEMS, inner);
                     status.setText("Web-Scrape: " + nv + " Videos, " + nc + " Kategorien");
@@ -175,7 +239,15 @@ public class WebScrapeActivity extends Activity {
 
     private void timeout() {
         if (isFinishing()) return;
-        setResult(RESULT_CANCELED);
+        // Kategorie-Abstieg lief ins Timeout -> Startseiten-Ergebnis
+        // (Kategorien) trotzdem zurueckgeben statt alles zu verwerfen
+        if (fallbackInner != null) {
+            Intent out = new Intent();
+            out.putExtra(RESULT_ITEMS, fallbackInner);
+            setResult(RESULT_OK, out);
+        } else {
+            setResult(RESULT_CANCELED);
+        }
         finish();
     }
 

@@ -23,6 +23,10 @@ Kurzfassung:
 - **„Baustellen / Offene Punkte"**: was noch nicht funktioniert
   (AWM `/out/`-Videos nur extern, Cam/Debrid-Sites, Geo-Block-
   Restfälle) — nicht als „kaputt" melden, wenn dort gelistet.
+- **Opal/Router-Arbeiten**: „Entwicklungsstand"-Abschnitt Opal +
+  `OpalManager`-Architektur-Eintrag lesen — RPC-Fallen
+  (`iface_name`, set_tunnel-Paramform) und Freifunk-TCP-only
+  sind dort dokumentiert. Passwörter niemals in Dateien/Commits.
 - **„TV-Fallen" + „Konventionen"**: immer relevant (Fokus-Diebe,
   GridView-Typen, ENTER-Suche, Proxy-Tunnel vs. WebView-SSL).
 - **Änderungen am Player**: hnav/cnav-Fokusliste pflegen,

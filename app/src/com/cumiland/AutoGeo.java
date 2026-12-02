@@ -31,6 +31,7 @@ public class AutoGeo {
     public static final String MODE_OFF = "off";
     public static final String MODE_PROXY = "proxy";
     public static final String MODE_VPN = "vpn";
+    public static final String MODE_OPAL = "opal";
 
     private static final String K_MODE = "auto_mode";
     private static final String K_COUNTRY = "auto_country";
@@ -70,6 +71,7 @@ public class AutoGeo {
     public static String modeLabel(String mode) {
         if (MODE_PROXY.equals(mode)) return "Proxy";
         if (MODE_VPN.equals(mode)) return "VPN";
+        if (MODE_OPAL.equals(mode)) return "Opal";
         return "aus";
     }
 

@@ -506,6 +506,8 @@ public class MainActivity extends Activity {
                 "OpenVPN (Geo-Block) ...",
                 "Auto-Modus: " + AutoGeo.modeLabel(AutoGeo.getMode(this)),
                 "Auto-Land: " + AutoGeo.countryLabel(AutoGeo.getCountry(this)),
+                "Opal Router (GL.iNet) ...",
+                "Sprache: " + Translator.langLabel(this),
                 "Suchbegriffe ..."
         };
         new AlertDialog.Builder(this)
@@ -528,7 +530,9 @@ public class MainActivity extends Activity {
                         case 6: ovpnMenu(); break;
                         case 7: pickAutoMode(); break;
                         case 8: pickAutoCountry(); break;
-                        case 9: editSearchTerms(); break;
+                        case 9: opalMenu(); break;
+                        case 10: pickLanguage(); break;
+                        case 11: editSearchTerms(); break;
                     }
                 })
                 .show();
@@ -536,9 +540,10 @@ public class MainActivity extends Activity {
 
     /** Auto-Modus waehlen: aus / Proxy / VPN (mit Auto-Test bei Geo-Block). */
     private void pickAutoMode() {
-        String[] modes = {AutoGeo.MODE_OFF, AutoGeo.MODE_PROXY, AutoGeo.MODE_VPN};
+        String[] modes = {AutoGeo.MODE_OFF, AutoGeo.MODE_PROXY, AutoGeo.MODE_VPN, AutoGeo.MODE_OPAL};
         String[] labels = {"aus", "Proxy (HTTP/SOCKS, auto-rotieren)",
-                "VPN (OpenVPN-Profil, auto-Land)"};
+                "VPN (OpenVPN-Profil, auto-Land)",
+                "Opal (GL.iNet Router-VPN, netzwerkweit)"};
         int sel = 0;
         for (int i = 0; i < modes.length; i++)
             if (modes[i].equals(AutoGeo.getMode(this))) sel = i;
@@ -552,6 +557,111 @@ public class MainActivity extends Activity {
                 })
                 .setNegativeButton("Abbrechen", null)
                 .show();
+    }
+
+    /** App-Sprache: Ziel-Sprache fuer alle uebersetzten Titel (global). */
+    private void pickLanguage() {
+        String[] labels = new String[Translator.LANGS.length];
+        int sel = 0;
+        String cur = Translator.getLang(this);
+        for (int i = 0; i < Translator.LANGS.length; i++) {
+            labels[i] = Translator.LANGS[i][1];
+            if (Translator.LANGS[i][0].equals(cur)) sel = i;
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Sprache (Titel-Uebersetzung, global)")
+                .setSingleChoiceItems(labels, sel, (d, which) -> {
+                    d.dismiss();
+                    Translator.setLang(this, Translator.LANGS[which][0]);
+                    Toast.makeText(this, "Sprache: " + labels[which], Toast.LENGTH_SHORT).show();
+                    showSettings();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    /** Opal-Router: Status + Passwort (nur lokal gespeichert). */
+    private void opalMenu() {
+        boolean cfg = OpalManager.isConfigured(this);
+        String[] items = {
+                "Status / Test ...",
+                cfg ? "Passwort ändern ..." : "Passwort setzen ...",
+                "Router-Adresse: " + OpalManager.getHost(this)
+        };
+        new AlertDialog.Builder(this)
+                .setTitle("Opal Router (GL.iNet)")
+                .setItems(items, (d, which) -> {
+                    if (which == 0) opalStatus();
+                    else if (which == 1) opalPassword();
+                    else opalHost();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    private void opalPassword() {
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
+        et.setHint("Router-Admin-Passwort (root)");
+        new AlertDialog.Builder(this)
+                .setTitle("Opal-Passwort")
+                .setView(et)
+                .setPositiveButton("Speichern", (d, w) -> {
+                    OpalManager.setPassword(this, et.getText().toString().trim());
+                    Toast.makeText(this, "Opal-Passwort gespeichert", Toast.LENGTH_SHORT).show();
+                    showSettings();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    private void opalHost() {
+        final android.widget.EditText et = new android.widget.EditText(this);
+        et.setText(OpalManager.getHost(this));
+        et.setHint("http://192.168.8.1");
+        new AlertDialog.Builder(this)
+                .setTitle("Opal-Adresse")
+                .setView(et)
+                .setPositiveButton("Speichern", (d, w) -> {
+                    OpalManager.setHost(this, et.getText().toString().trim());
+                    Toast.makeText(this, "Opal-Adresse gespeichert", Toast.LENGTH_SHORT).show();
+                    showSettings();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    /** Login + Tunnel-Status vom Router holen und anzeigen. */
+    private void opalStatus() {
+        Toast.makeText(this, "Opal: verbinde ...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            OpalManager op = new OpalManager(this);
+            try {
+                JSONArray st = op.vpnStatus();
+                StringBuilder sb = new StringBuilder();
+                for (int i = 0; i < st.length(); i++) {
+                    JSONObject t = st.optJSONObject(i);
+                    if (t == null) continue;
+                    sb.append(t.optString("name")).append(": ")
+                            .append(t.optString("peer_name"))
+                            .append(" (").append(t.optInt("status") == 1 ? "an" : "aus").append(")\n");
+                }
+                String res = sb.length() == 0 ? "keine Tunnel" : sb.toString().trim();
+                final String r = res;
+                ui.post(() -> new AlertDialog.Builder(this)
+                        .setTitle("Opal-Status")
+                        .setMessage(r)
+                        .setPositiveButton("OK", null)
+                        .show());
+            } catch (Exception e) {
+                android.util.Log.e("Opal", "status failed", e);
+                final String m = e.getMessage() != null ? e.getMessage() : "Fehler";
+                ui.post(() -> Toast.makeText(this, "Opal: " + m, Toast.LENGTH_LONG).show());
+            } finally {
+                op.restoreTunnel();
+            }
+        }, "opal-status").start();
     }
 
     /** Land fuer Auto-Proxy/-VPN waehlen. */

@@ -50,9 +50,24 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
 - `OvpnManager` — Remote-API von „OpenVPN for Android"
   (de.blinkt.openvpn, AIDL unter `app\src\de\blinkt\openvpn\api\`),
   prepare()/prepareVPNService(), Profile-Listen, Status-Callback.
-- `AutoGeo` — auto_mode (off/proxy/vpn) + auto_country (any/us/de/nl/gb/fr),
-  Block-Erkennung (403/451/CF/captcha), OVPN-Profil-Match, ip-api.com
-  Exit-Land-Verifikation.
+- `AutoGeo` — auto_mode (off/proxy/vpn/opal) + auto_country
+  (any/us/de/nl/gb/fr), Block-Erkennung (403/451/CF/captcha),
+  OVPN-Profil-Match, ip-api.com Exit-Land-Verifikation.
+- `OpalManager` — GL.iNet Opal Router (192.168.8.1) JSON-RPC-Client.
+  Auth: challenge → sha256-crypt($5$, `Sha256Crypt.java`) →
+  sha256("root:<crypt>:<nonce>") → sid (idle ~5min, SID_TTL 30s).
+  `ensureDirect()` stoppt den eigenen Proxy-Tunnel, sonst gehen
+  Router-RPCs ins VPN; `restoreTunnel()` fährt ihn wieder hoch.
+  `wifi.set_config` braucht `iface_name` (NICHT `name`) + Band-Felder
+  (device/hwmode/htmode/channel/txpower/random_bssid) — mit `name`
+  gibt's HTTP 500. `vpn-client.set_tunnel` nimmt NUR
+  {tunnel_id, enabled} oder {tunnel_id, via:{type,group_id,client_id}}.
+  Passwort in Prefs „opal_pass" — NIEMALS committen.
+- `SiteActivity.runAutoOpal` — Auto-Modus „opal": Tunnel wählen,
+  `collectCandidates` sortiert TCP vor UDP (Freifunk blockiert UDP
+  größtenteils!), dann Land-Match; pro Kandidat via setzen +
+  Toggle off/on, status==1 + Exit-Land-Check, bei Scheitern
+  Original-Via restaurieren. Statuszeile markiert `[TCP]`.
 - `PlayerActivity` — ExoPlayer (Media3), Kodi-artige Steuerleiste Unten:
   Symbol-Row (⏪ ◀◀ ■ ▶▶ ⏩ ↗ ☰ ✕) + SeekBar + Zeit, erscheint bei jeder
   Taste (auto-aus ~4s), vertikale Fokus-Navigation ist MANUELL
@@ -118,7 +133,23 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
   sonst frisst ENTER den Umbruch (MultiLine-Falle, passierte bei
   MainActivity-Suchfeld).
 
-## Entwicklungsstand (Stand 2026-12-02, Commit fd784e5)
+## Entwicklungsstand (Stand 2026-12-02, Opal-Integration + TCP-Präferenz)
+
+**Opal-Router (GL.iNet, 192.168.8.1, Firmware 4.x):**
+- Login + Tunnel-Steuerung + WiFi-Config laufen produktiv.
+- **Netz-Realität (Freifunk myk, Node-Auswahl beachten):** UDP-VPN
+  (BelkaVPN, 63 OVPN-Clients alle UDP) wird im Freifunk meist
+  gedrosselt/geblockt → nur **TCP-OpenVPN** funktioniert stabil
+  (aktuell Proton `proton-nl-165-tcp443`, proto=tcp, Port 443/7770,
+  Exit NL). BelkaVPN war mit MTU-Fix stabil, aber nicht im Freifunk.
+- User plant FastestVPN-Lifetime-Abo → danach BelkaVPN-Gruppe
+  entfernen. Bis dahin: App bevorzugt TCP-Kandidaten automatisch.
+- WiFi umbenannt: `Peilwagen2,4g` / `Peilwagen5g`, Passwort geändert
+  (Wert NICHT in Repo-Doku — User-Regel: keine Passwörter auf GitHub).
+- Bekannte RPC-Fallen: `wifi.set_config` braucht `iface_name`;
+  `vpn-client.set_tunnel` nur mit `enabled` oder `via`-Objekt,
+  kein voller Tunnel; `internet.get_status` existiert nicht
+  (Method not found — WAN-Status über anderen Call).
 
 **220-Site-Sweep (sweep.py, Results in sweep_results.json /
 site-status.json / sweep_report.py):**
@@ -149,9 +180,9 @@ site-status.json / sweep_report.py):**
   aber Videos nur extern), JS-Cam-Sites (BongaCams/Stripchat — Login/
   Abo), Debrid-only (Noodlemagazine, SeaPorn), tote Domains,
   Diagnose-Einträge (IP-TEST/PROXY-CHECK).
-- **Geo-Sites**: Auto-Modus (Proxy/VPN) vorhanden, aber OVPN-API-
+- **Geo-Sites**: Auto-Modus (Proxy/VPN/Opal) vorhanden, aber OVPN-API-
   Freigabe im OpenVPN-Dialog muss einmalig bestätigt werden;
-  Belka-Profile brauchen Credentials.
+  Belka-Profile brauchen Credentials (`C:\Users\haber\OpenVPN\belka-auth.txt`).
 - **AWM `/out/`-Videos**: Redirect-Ziel wechselt (fte.com,
   analvids.com …) — WebView spielt, aber kein interner Stream.
 - **Globale Suche**: HTTP-only (kein Web-Scrape — zu langsam für
