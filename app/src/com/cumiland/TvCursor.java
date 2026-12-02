@@ -26,11 +26,23 @@ public class TvCursor {
     private static final int TOGGLE_KEY = KeyEvent.KEYCODE_MENU;
     private static final int SPEED = 34;          // px pro Tastendruck
     private static final int ACCEL = 4;           // Faktor bei langem Halten
+    private static final long EDGE_SCROLL_MS = 350;
     private static final WeakHashMap<Activity, TvCursor> INST = new WeakHashMap<>();
+    private static final WeakHashMap<Activity, EdgeScroller> SCROLLERS = new WeakHashMap<>();
+
+    /** Scrollt den Inhalt, wenn der Cursor am Fensterrand weiter gedrueckt wird. */
+    public interface EdgeScroller {
+        void scrollEdge(int keyCode); // KEYCODE_DPAD_*
+    }
+
+    public static void setEdgeScroller(Activity a, EdgeScroller s) {
+        if (s == null) SCROLLERS.remove(a); else SCROLLERS.put(a, s);
+    }
 
     private final Activity activity;
     private final PointerView pointer;
     private boolean visible;
+    private long lastEdgeScroll;
 
     private TvCursor(Activity a) {
         activity = a;
@@ -45,7 +57,10 @@ public class TvCursor {
         if (ev.getAction() != KeyEvent.ACTION_DOWN) return false;
         TvCursor c = INST.get(a);
         int code = ev.getKeyCode();
-        if (code == TOGGLE_KEY) {
+        if (code == TOGGLE_KEY || code == KeyEvent.KEYCODE_PROG_RED
+                || code == KeyEvent.KEYCODE_PROG_GREEN
+                || code == KeyEvent.KEYCODE_PROG_YELLOW
+                || code == KeyEvent.KEYCODE_PROG_BLUE) {
             if (c == null || !c.visible) {
                 TvCursor n = c != null ? c : new TvCursor(a);
                 INST.put(a, n);
@@ -94,9 +109,22 @@ public class TvCursor {
 
     private void move(int dx, int dy) {
         View decor = activity.getWindow().getDecorView();
-        pointer.x = Math.max(0, Math.min(decor.getWidth() - 30, pointer.x + dx));
-        pointer.y = Math.max(0, Math.min(decor.getHeight() - 30, pointer.y + dy));
+        float nx = Math.max(0, Math.min(decor.getWidth() - 30, pointer.x + dx));
+        float ny = Math.max(0, Math.min(decor.getHeight() - 30, pointer.y + dy));
+        // Cursor stoesst am Rand an -> Inhalt scrollen (gedrosselt)
+        int edge = 0;
+        if (nx == pointer.x && dx != 0) edge = dx < 0 ? KeyEvent.KEYCODE_DPAD_LEFT : KeyEvent.KEYCODE_DPAD_RIGHT;
+        else if (ny == pointer.y && dy != 0) edge = dy < 0 ? KeyEvent.KEYCODE_DPAD_UP : KeyEvent.KEYCODE_DPAD_DOWN;
+        pointer.x = nx; pointer.y = ny;
         pointer.invalidate();
+        if (edge != 0) {
+            EdgeScroller sc = SCROLLERS.get(activity);
+            long now = SystemClock.uptimeMillis();
+            if (sc != null && now - lastEdgeScroll > EDGE_SCROLL_MS) {
+                lastEdgeScroll = now;
+                sc.scrollEdge(edge);
+            }
+        }
     }
 
     /** Synthetischer Tap an der Cursor-Position (ActionDown + ActionUp). */
@@ -104,9 +132,15 @@ public class TvCursor {
         View decor = activity.getWindow().getDecorView();
         if (decor.getWidth() == 0) return;
         long now = SystemClock.uptimeMillis();
-        MotionEvent down = MotionEvent.obtain(now, now, MotionEvent.ACTION_DOWN,
+        // Hover (MOVE) zuerst - manche Seiten zeigen Menues/Player erst bei mouseover
+        MotionEvent hover = MotionEvent.obtain(now, now, MotionEvent.ACTION_MOVE,
                 pointer.x, pointer.y, 0);
-        MotionEvent up = MotionEvent.obtain(now, now + 60, MotionEvent.ACTION_UP,
+        hover.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
+        decor.dispatchTouchEvent(hover);
+        hover.recycle();
+        MotionEvent down = MotionEvent.obtain(now, now + 30, MotionEvent.ACTION_DOWN,
+                pointer.x, pointer.y, 0);
+        MotionEvent up = MotionEvent.obtain(now, now + 110, MotionEvent.ACTION_UP,
                 pointer.x, pointer.y, 0);
         down.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);
         up.setSource(android.view.InputDevice.SOURCE_TOUCHSCREEN);

@@ -762,6 +762,7 @@ public class SiteActivity extends Activity {
             SiteScraper.Video v = videos.get(pos);
             tt.setText(v.title);
             tt.setTextColor(C_TEXT);
+            cell.setContentDescription("VIDEO: " + (v.title == null ? "" : v.title));
             iv.setTag(v.thumbUrl);
             Bitmap cached = v.thumbUrl == null ? null : MEM_CACHE.get(v.thumbUrl);
             if (cached != null) {

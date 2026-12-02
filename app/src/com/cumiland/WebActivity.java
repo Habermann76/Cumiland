@@ -123,6 +123,22 @@ public class WebActivity extends Activity {
         if (title != null) setTitle(title);
         if (url != null) web.loadUrl(url);
 
+        // Maus-Modus: Cursor am Fensterrand = Seite scrollen
+        TvCursor.setEdgeScroller(this, code -> {
+            String js;
+            switch (code) {
+                case KeyEvent.KEYCODE_DPAD_UP:
+                    js = "window.scrollBy(0,-window.innerHeight*0.85)"; break;
+                case KeyEvent.KEYCODE_DPAD_DOWN:
+                    js = "window.scrollBy(0,window.innerHeight*0.85)"; break;
+                case KeyEvent.KEYCODE_DPAD_LEFT:
+                    js = "window.scrollBy(-window.innerWidth*0.85,0)"; break;
+                default:
+                    js = "window.scrollBy(window.innerWidth*0.85,0)";
+            }
+            web.evaluateJavascript(js, null);
+        });
+
         root.addView(web, new FrameLayout.LayoutParams(
                 FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
         setContentView(root);
