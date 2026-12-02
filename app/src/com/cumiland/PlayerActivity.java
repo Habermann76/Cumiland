@@ -2,30 +2,39 @@ package com.cumiland;
 
 import android.app.Activity;
 import android.content.Intent;
+import android.content.pm.PackageManager;
 import android.graphics.Color;
 import android.net.Uri;
 import android.os.Bundle;
+import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
-import android.widget.MediaController;
+import android.widget.LinearLayout;
 import android.widget.ProgressBar;
 import android.widget.TextView;
 import android.widget.Toast;
-import android.widget.VideoView;
 
 /**
- * Direkter Video-Player: loest die Stream-URL auf (StreamResolver)
- * und spielt sie im VideoView - ohne Website-Werbung.
- * Fallback bei unloesbarer URL: WebActivity (normale Seite).
+ * Stream-Aufloeser + Player-Handoff:
+ * loest die direkte Video-URL (StreamResolver) und oeffnet sie im
+ * besten installierten Player (PatoPlayerX/mpv, VLC, sonst Auswahl).
+ * Fallback: WebActivity (normale Seite).
  */
 public class PlayerActivity extends Activity {
 
-    private VideoView vv;
-    private ProgressBar pb;
     private TextView status;
+    private ProgressBar pb;
     private ProxyManager pm;
     private String pageUrl, title;
     private boolean fellBack;
+
+    // bevorzugte Player (mpv-Basis, werbefrei) in Prioritaetsreihenfolge
+    private static final String[] PREF_PLAYERS = {
+            "com.papax.papax",        // PatoPlayerX (mpv)
+            "org.videolan.vlc",       // VLC
+            "com.mxtech.videoplayer.ad", // MX Player
+            "com.mxtech.videoplayer.pro"
+    };
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -36,44 +45,23 @@ public class PlayerActivity extends Activity {
         pm = ProxyManager.get(this);
         if (title != null) setTitle(title);
 
-        FrameLayout root = new FrameLayout(this);
+        LinearLayout root = new LinearLayout(this);
+        root.setOrientation(LinearLayout.VERTICAL);
+        root.setGravity(Gravity.CENTER);
         root.setBackgroundColor(Color.BLACK);
-
-        vv = new VideoView(this);
-        vv.setBackgroundColor(Color.BLACK);
-        root.addView(vv, new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT));
-
-        pb = new ProgressBar(this);
-        FrameLayout.LayoutParams plp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.WRAP_CONTENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        plp.gravity = android.view.Gravity.CENTER;
-        root.addView(pb, plp);
 
         status = new TextView(this);
         status.setTextColor(Color.LTGRAY);
-        status.setTextSize(14);
-        status.setGravity(android.view.Gravity.CENTER);
-        FrameLayout.LayoutParams slp = new FrameLayout.LayoutParams(
-                FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.WRAP_CONTENT);
-        slp.gravity = android.view.Gravity.BOTTOM | android.view.Gravity.CENTER_HORIZONTAL;
-        slp.bottomMargin = 60;
+        status.setTextSize(16);
+        status.setGravity(Gravity.CENTER);
         status.setText("Video wird vorbereitet ...");
-        root.addView(status, slp);
+        root.addView(status);
 
-        MediaController mc = new MediaController(this);
-        vv.setMediaController(mc);
-
-        vv.setOnPreparedListener(mp -> {
-            pb.setVisibility(View.GONE);
-            status.setVisibility(View.GONE);
-            vv.start();
-        });
-        vv.setOnErrorListener((mp, what, extra) -> {
-            fallback("Player-Fehler (" + what + ")");
-            return true;
-        });
-        vv.setOnCompletionListener(mp -> finish());
+        pb = new ProgressBar(this);
+        LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        plp.topMargin = 30;
+        root.addView(pb, plp);
 
         setContentView(root);
         resolveAndPlay();
@@ -87,13 +75,37 @@ public class PlayerActivity extends Activity {
                     fallback("Stream nicht gefunden");
                     return;
                 }
-                try {
-                    vv.setVideoURI(Uri.parse(stream));
-                } catch (Exception e) {
-                    fallback("Ungültige Stream-URL");
-                }
+                handOff(stream);
             });
         }, "stream-resolve").start();
+    }
+
+    private void handOff(String stream) {
+        try {
+            Intent i = new Intent(Intent.ACTION_VIEW);
+            i.setDataAndType(Uri.parse(stream), "video/*");
+            i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
+            // bekannten guten Player bevorzugen, falls installiert
+            for (String pkg : PREF_PLAYERS) {
+                try {
+                    getPackageManager().getPackageInfo(pkg, 0);
+                    i.setPackage(pkg);
+                    break;
+                } catch (PackageManager.NameNotFoundException ignored) {}
+            }
+            startActivity(i);
+            finish();
+        } catch (Exception e) {
+            // kein Player gefunden -> Standard-Auswahl
+            try {
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(stream));
+                i.setType("video/*");
+                startActivity(Intent.createChooser(i, "Video abspielen mit"));
+                finish();
+            } catch (Exception e2) {
+                fallback("Kein Player gefunden");
+            }
+        }
     }
 
     /** Zurueck in die normale WebView-Ansicht der Videoseite. */
@@ -109,25 +121,7 @@ public class PlayerActivity extends Activity {
     }
 
     @Override
-    public boolean onKeyDown(int keyCode, android.view.KeyEvent event) {
-        // OK toggelt Play/Pause wenn Controller verborgen
-        if (keyCode == android.view.KeyEvent.KEYCODE_DPAD_CENTER
-                || keyCode == android.view.KeyEvent.KEYCODE_ENTER) {
-            if (vv.isPlaying()) vv.pause(); else vv.start();
-            return true;
-        }
-        return super.onKeyDown(keyCode, event);
-    }
-
-    @Override
-    protected void onPause() {
-        super.onPause();
-        if (vv != null) vv.pause();
-    }
-
-    @Override
     protected void onDestroy() {
-        if (vv != null) { vv.stopPlayback(); }
         super.onDestroy();
     }
 }
