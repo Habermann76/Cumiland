@@ -15,7 +15,7 @@ public class StreamResolver {
 
     // direkte Medien-URLs (query erlaubt, Thumbnail-.mp4/-Verzeichnis ausgenommen)
     private static final Pattern MEDIA_URL = Pattern.compile(
-            "https?://[^\"'\\s<>()]+?\\.(?:mp4|m3u8|webm)(?:\\?[^\"'\\s<>()]*)?",
+            "https?://[^\"'\\s<>()]+?\\.(?:mp4|m3u8|webm)/?(?:\\?[^\"'\\s<>()]*)?",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern IFRAME_SRC = Pattern.compile(
             "<iframe\\b[^>]*?\\bsrc\\s*=\\s*[\"']([^\"']+)[\"']",
@@ -31,6 +31,8 @@ public class StreamResolver {
 
     /** Gibt die direkt spielbare URL zurueck oder null. */
     public static String resolve(String pageUrl, ProxyManager pm) {
+        // Direkte Medien-URL (z.B. M3U-Playlist-Eintrag) -> sofort
+        if (isMedia(pageUrl) && looksPlayable(pageUrl)) return pageUrl;
         String html;
         try { html = pm.fetchText(pageUrl); }
         catch (Exception e) { return null; }
@@ -58,34 +60,55 @@ public class StreamResolver {
     }
 
     private static String findMedia(String html) {
-        // source/video/embed src zuerst (hoechste Qualitaet vom Player)
+        // Alle Kandidaten sammeln und bewerten: Signatur-Token, HQ-Prioritaet,
+        // Kontext-Qualitaet (source/file-Props vor nackten URLs).
+        List<String> cands = new ArrayList<>();
         Matcher sm = SOURCE_SRC.matcher(html);
         while (sm.find()) {
             String u = clean(sm.group(1));
-            if (isMedia(u)) return u;
+            if (isMedia(u) && looksPlayable(u)) cands.add(u);
         }
         Matcher fm = FILE_PROP.matcher(html);
         while (fm.find()) {
             String u = clean(fm.group(1));
-            if (isMedia(u)) return u;
+            if (isMedia(u) && looksPlayable(u)) cands.add(u);
         }
         Matcher mm = MEDIA_URL.matcher(html);
         while (mm.find()) {
             String u = clean(mm.group());
-            if (isMedia(u) && looksPlayable(u)) return u;
+            if (isMedia(u) && looksPlayable(u)) cands.add(u);
         }
-        return null;
+        String best = null;
+        int bestScore = -1;
+        for (String u : cands) {
+            int score = score(u);
+            if (score > bestScore) { bestScore = score; best = u; }
+        }
+        return best;
+    }
+
+    private static int score(String u) {
+        int s = 0;
+        String l = u.toLowerCase();
+        // Signatur-/Token-Parameter = protected CDN-URL (3movs: v-acctoken, trendyporn: md5+expires)
+        if (l.matches(".*[?&](v-acctoken|token|auth|sig|signature|expires|md5|e|h|policy|key)=[^&]*.*")) s += 4;
+        // HQ bevorzugen: _lq/_sd/_preview/preview/screen/low sind Ableger
+        if (l.matches(".*(_lq|_sd|_ld|preview|thumb|screen|mobile|low).*")) s -= 3;
+        // m3u8/HLS ist stream-faehiger als progressives mp4
+        if (l.contains(".m3u8")) s += 1;
+        return s;
     }
 
     private static boolean isMedia(String u) {
-        return u != null && u.matches("(?i)https?://.*\\.(mp4|m3u8|webm)(\\?.*)?$");
+        return u != null && u.matches("(?i)https?://.*\\.(mp4|m3u8|webm)/?(\\?.*)?$");
     }
 
     /** Thumbnail-Trick: /xyz.mp4/..mp4-3b.jpg oder .jpg-Endung rausfiltern. */
     private static boolean looksPlayable(String u) {
         String l = u.toLowerCase();
-        if (l.contains(".mp4/")) return false;         // Thumb-Pfad-Muster
-        if (l.matches(".*\\.(jpg|jpeg|png|gif|webp)(\\?.*)?$")) return false;
+        String path = l.split("\\?", 2)[0];   // Query weg fuer Pfad-Checks
+        if (path.matches(".*\\.mp4/.+")) return false; // Thumb-Pfad-Muster (.mp4/<mehr>)
+        if (path.matches(".*\\.(jpg|jpeg|png|gif|webp)$")) return false;
         return true;
     }
 

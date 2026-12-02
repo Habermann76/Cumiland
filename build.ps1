@@ -6,6 +6,7 @@ $sdk = Join-Path $root 'android-sdk'
 $bt = Join-Path $sdk 'build-tools\34.0.0'
 $plat = Join-Path $sdk 'platforms\android-34\android.jar'
 $aarClasses = Join-Path $root 'app\libs\aar-x\classes'
+$media3Jar = Join-Path $root 'app\libs\media3-all.jar'
 $src = Join-Path $root 'app\src'
 $assets = Join-Path $root 'app\assets'
 $out = Join-Path $root 'out'
@@ -23,13 +24,13 @@ Write-Host '[2/6] javac' -ForegroundColor Cyan
 $javaFiles = Get-ChildItem -Recurse -Filter *.java $src | ForEach-Object { $_.FullName }
 & 'C:\Program Files\Microsoft\jdk-17.0.21.103-hotspot\bin\javac.exe' `
     -source 8 -target 8 -nowarn -encoding UTF-8 `
-    -cp "$plat;$aarClasses" -d $classes @javaFiles
+    -cp "$plat;$aarClasses;$media3Jar" -d $classes @javaFiles
 if ($LASTEXITCODE -ne 0) { throw 'javac failed' }
 
 Write-Host '[3/6] d8 (dex)' -ForegroundColor Cyan
 $classFiles = Get-ChildItem -Recurse -Filter *.class $classes | ForEach-Object { $_.FullName }
 & (Join-Path $bt 'd8.bat') --release --min-api 26 --lib $plat --output $dexdir `
-    --classpath $plat $classFiles (Join-Path $root 'app\libs\hev-socks5-tunnel.aar')
+    --classpath $plat $classFiles (Join-Path $root 'app\libs\hev-socks5-tunnel.aar') $media3Jar
 if ($LASTEXITCODE -ne 0) { throw 'd8 failed' }
 
 Write-Host '[4/6] APK zusammenstellen' -ForegroundColor Cyan
@@ -38,10 +39,12 @@ Copy-Item (Join-Path $out 'base.apk') $unsigned -Force
 Add-Type -AssemblyName System.IO.Compression.FileSystem
 $zip = [System.IO.Compression.ZipFile]::Open($unsigned, 'Update')
 try {
-    # classes.dex
-    [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
-        $zip, (Join-Path $dexdir 'classes.dex'), 'classes.dex',
-        [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    # classes*.dex (Multidex)
+    Get-ChildItem (Join-Path $dexdir 'classes*.dex') | ForEach-Object {
+        [System.IO.Compression.ZipFileExtensions]::CreateEntryFromFile(
+            $zip, $_.FullName, $_.Name,
+            [System.IO.Compression.CompressionLevel]::Optimal) | Out-Null
+    }
     # assets
     Get-ChildItem -Recurse -File $assets | ForEach-Object {
         $rel = 'assets/' + $_.FullName.Substring($assets.Length + 1).Replace('\', '/')

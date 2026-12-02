@@ -4,35 +4,62 @@ import android.app.Activity;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
+import android.media.AudioManager;
 import android.net.Uri;
 import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
+import android.view.ViewGroup;
 import android.widget.FrameLayout;
 import android.widget.LinearLayout;
 import android.widget.ProgressBar;
+import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import androidx.media3.common.MediaItem;
+import androidx.media3.common.MimeTypes;
+import androidx.media3.common.PlaybackException;
+import androidx.media3.common.Player;
+import androidx.media3.common.util.UnstableApi;
+import androidx.media3.datasource.DefaultHttpDataSource;
+import androidx.media3.exoplayer.ExoPlayer;
+import androidx.media3.exoplayer.source.DefaultMediaSourceFactory;
+import androidx.media3.exoplayer.source.MediaSource;
+
 /**
- * Stream-Aufloeser + Player-Handoff:
- * loest die direkte Video-URL (StreamResolver) und oeffnet sie im
- * besten installierten Player (PatoPlayerX/mpv, VLC, sonst Auswahl).
- * Fallback: WebActivity (normale Seite).
+ * Interner Player (ExoPlayer/Media3): loest die direkte Stream-URL
+ * (StreamResolver) und spielt sie ohne WebView/Werbung ab.
+ * Fernbedienung: OK = Play/Pause, OK halten = Steuerung, D-Pad = spulen,
+ * hoch/runter = Lautstaerke. Fallback: externer Player -> WebActivity.
  */
-public class PlayerActivity extends Activity {
+@UnstableApi
+public class PlayerActivity extends Activity implements Player.Listener {
 
     private TextView status;
     private ProgressBar pb;
+    private LinearLayout loading;
     private ProxyManager pm;
-    private String pageUrl, title;
-    private boolean fellBack;
+    private String pageUrl, title, streamUrl;
+    private boolean fellBack, controllerVisible;
 
-    // bevorzugte Player (mpv-Basis, werbefrei) in Prioritaetsreihenfolge
+    private ExoPlayer player;
+    private android.view.SurfaceView surface;
+    private FrameLayout root;
+    private LinearLayout controller;
+    private TextView playBtn, timeTxt;
+    private SeekBar seek;
+    private TextView extBtn;
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private Runnable hideCtl;
+
     private static final String[] PREF_PLAYERS = {
-            "com.papax.papax",        // PatoPlayerX (mpv)
-            "org.videolan.vlc",       // VLC
-            "com.mxtech.videoplayer.ad", // MX Player
+            "org.videolan.vlc",
+            "com.papax.papax",
+            "com.mxtech.videoplayer.ad",
             "com.mxtech.videoplayer.pro"
     };
 
@@ -44,27 +71,81 @@ public class PlayerActivity extends Activity {
         if (pageUrl == null) { finish(); return; }
         pm = ProxyManager.get(this);
         if (title != null) setTitle(title);
+        buildUi();
+        resolveAndPlay();
+    }
 
-        LinearLayout root = new LinearLayout(this);
-        root.setOrientation(LinearLayout.VERTICAL);
-        root.setGravity(Gravity.CENTER);
+    private void buildUi() {
+        root = new FrameLayout(this);
         root.setBackgroundColor(Color.BLACK);
 
+        surface = new android.view.SurfaceView(this);
+        root.addView(surface, new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT));
+
+        // Lade-Status
+        loading = new LinearLayout(this);
+        loading.setOrientation(LinearLayout.VERTICAL);
+        loading.setGravity(Gravity.CENTER);
         status = new TextView(this);
         status.setTextColor(Color.LTGRAY);
         status.setTextSize(16);
         status.setGravity(Gravity.CENTER);
         status.setText("Video wird vorbereitet ...");
-        root.addView(status);
-
+        loading.addView(status);
         pb = new ProgressBar(this);
         LinearLayout.LayoutParams plp = new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         plp.topMargin = 30;
-        root.addView(pb, plp);
+        loading.addView(pb, plp);
+        FrameLayout.LayoutParams clp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
+        root.addView(loading, clp);
+
+        // Controller (unten)
+        controller = new LinearLayout(this);
+        controller.setOrientation(LinearLayout.HORIZONTAL);
+        controller.setGravity(Gravity.CENTER_VERTICAL);
+        controller.setBackgroundColor(0xCC000000);
+        controller.setPadding(20, 10, 20, 10);
+        controller.setVisibility(View.GONE);
+
+        playBtn = new TextView(this);
+        playBtn.setTextColor(Color.WHITE);
+        playBtn.setTextSize(22);
+        playBtn.setText("\u23F8"); // play/pause icon
+        playBtn.setPadding(20, 0, 20, 0);
+        controller.addView(playBtn);
+
+        seek = new SeekBar(this);
+        LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        seek.setLayoutParams(slp);
+        controller.addView(seek);
+
+        timeTxt = new TextView(this);
+        timeTxt.setTextColor(Color.WHITE);
+        timeTxt.setTextSize(13);
+        timeTxt.setPadding(20, 0, 0, 0);
+        controller.addView(timeTxt);
+
+        FrameLayout.LayoutParams cup = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+        root.addView(controller, cup);
+
+        // Externer Player Button (oben rechts)
+        extBtn = new TextView(this);
+        extBtn.setText("EXT");
+        extBtn.setTextColor(Color.WHITE);
+        extBtn.setTextSize(14);
+        extBtn.setBackgroundColor(0x88000000);
+        extBtn.setPadding(24, 12, 24, 12);
+        extBtn.setVisibility(View.GONE);
+        FrameLayout.LayoutParams elp = new FrameLayout.LayoutParams(
+                ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.TOP | Gravity.END);
+        elp.topMargin = 30; elp.rightMargin = 30;
+        root.addView(extBtn, elp);
 
         setContentView(root);
-        resolveAndPlay();
     }
 
     private void resolveAndPlay() {
@@ -75,17 +156,128 @@ public class PlayerActivity extends Activity {
                     fallback("Stream nicht gefunden");
                     return;
                 }
-                handOff(stream);
+                streamUrl = stream;
+                android.util.Log.i("Cumiland", "player stream=" + stream);
+                initPlayer(stream);
             });
         }, "stream-resolve").start();
     }
 
-    private void handOff(String stream) {
+    private String mimeHint;
+    private void initPlayer(String url) {
+        DefaultHttpDataSource.Factory dsf = new DefaultHttpDataSource.Factory()
+                .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+        DefaultMediaSourceFactory msf = new DefaultMediaSourceFactory(dsf);
+        MediaItem.Builder mb = new MediaItem.Builder().setUri(url);
+        String lower = url.toLowerCase();
+        if (lower.contains(".m3u8")) mb.setMimeType(MimeTypes.APPLICATION_M3U8);
+        mimeHint = lower.contains(".m3u8") ? MimeTypes.APPLICATION_M3U8 : null;
+        MediaSource ms = msf.createMediaSource(mb.build());
+
+        player = new ExoPlayer.Builder(this).build();
+        player.addListener(this);
+        player.setMediaSource(ms);
+        player.setVideoSurfaceView(surface);
+        player.prepare();
+        player.play();
+
+        surface.getHolder().addCallback(new android.view.SurfaceHolder.Callback() {
+            public void surfaceCreated(android.view.SurfaceHolder h) { player.setVideoSurface(h.getSurface()); }
+            public void surfaceChanged(android.view.SurfaceHolder h, int f, int w, int hh) {}
+            public void surfaceDestroyed(android.view.SurfaceHolder h) { player.setVideoSurface(null); }
+        });
+
+        // Controller-Logik
+        playBtn.setOnClickListener(v -> togglePlay());
+        seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
+            public void onProgressChanged(SeekBar s, int p, boolean u) {
+                if (u && player != null) player.seekTo(p);
+            }
+            public void onStartTrackingTouch(SeekBar s) {}
+            public void onStopTrackingTouch(SeekBar s) {}
+        });
+        extBtn.setOnClickListener(v -> handOffExternal());
+        extBtn.setVisibility(View.VISIBLE);
+        tick();
+    }
+
+    private void tick() {
+        ui.postDelayed(() -> {
+            if (player == null) return;
+            long dur = player.getDuration();
+            long pos = player.getCurrentPosition();
+            if (dur > 0) {
+                seek.setMax((int) Math.min(dur, Integer.MAX_VALUE));
+                if (!seek.isPressed()) seek.setProgress((int) Math.min(pos, Integer.MAX_VALUE));
+                timeTxt.setText(fmt(pos) + " / " + fmt(dur));
+            }
+            playBtn.setText(player.isPlaying() ? "\u23F8" : "\u25B6");
+            tick();
+        }, 500);
+    }
+
+    private static String fmt(long ms) {
+        if (ms < 0) return "--:--";
+        long s = ms / 1000;
+        return String.format("%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60);
+    }
+
+    private void togglePlay() {
+        if (player == null) return;
+        if (player.isPlaying()) player.pause(); else player.play();
+        showController();
+    }
+
+    private void showController() {
+        controller.setVisibility(View.VISIBLE);
+        controllerVisible = true;
+        scheduleHide();
+    }
+
+    private void scheduleHide() {
+        if (hideCtl != null) ui.removeCallbacks(hideCtl);
+        hideCtl = () -> { controller.setVisibility(View.GONE); controllerVisible = false; };
+        ui.postDelayed(hideCtl, 4000);
+    }
+
+    @Override
+    public boolean onKeyDown(int code, KeyEvent ev) {
+        if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
+                || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
+            if (ev.isLongPress()) { handOffExternal(); return true; }
+            togglePlay();
+            return true;
+        }
+        if (code == KeyEvent.KEYCODE_DPAD_LEFT) { seekBy(-10000); return true; }
+        if (code == KeyEvent.KEYCODE_DPAD_RIGHT) { seekBy(10000); return true; }
+        if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_VOLUME_UP) { volume(1); return true; }
+        if (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_VOLUME_DOWN) { volume(-1); return true; }
+        if (code == KeyEvent.KEYCODE_BACK && controllerVisible) {
+            controller.setVisibility(View.GONE); controllerVisible = false; return true;
+        }
+        return super.onKeyDown(code, ev);
+    }
+
+    private void seekBy(long ms) {
+        if (player == null) return;
+        long p = player.getCurrentPosition() + ms;
+        long d = player.getDuration();
+        if (d > 0) p = Math.max(0, Math.min(p, d));
+        player.seekTo(p);
+        showController();
+    }
+
+    private void volume(int dir) {
+        AudioManager am = (AudioManager) getSystemService(AUDIO_SERVICE);
+        am.adjustStreamVolume(AudioManager.STREAM_MUSIC, dir > 0 ? AudioManager.ADJUST_RAISE : AudioManager.ADJUST_LOWER, 0);
+    }
+
+    private void handOffExternal() {
+        if (streamUrl == null) return;
         try {
             Intent i = new Intent(Intent.ACTION_VIEW);
-            i.setDataAndType(Uri.parse(stream), "video/*");
+            i.setDataAndType(Uri.parse(streamUrl), "video/*");
             i.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK);
-            // bekannten guten Player bevorzugen, falls installiert
             for (String pkg : PREF_PLAYERS) {
                 try {
                     getPackageManager().getPackageInfo(pkg, 0);
@@ -94,21 +286,17 @@ public class PlayerActivity extends Activity {
                 } catch (PackageManager.NameNotFoundException ignored) {}
             }
             startActivity(i);
-            finish();
         } catch (Exception e) {
-            // kein Player gefunden -> Standard-Auswahl
             try {
-                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(stream));
+                Intent i = new Intent(Intent.ACTION_VIEW, Uri.parse(streamUrl));
                 i.setType("video/*");
                 startActivity(Intent.createChooser(i, "Video abspielen mit"));
-                finish();
             } catch (Exception e2) {
-                fallback("Kein Player gefunden");
+                Toast.makeText(this, "Kein externer Player", Toast.LENGTH_SHORT).show();
             }
         }
     }
 
-    /** Zurueck in die normale WebView-Ansicht der Videoseite. */
     private void fallback(String why) {
         if (fellBack) return;
         fellBack = true;
@@ -120,8 +308,58 @@ public class PlayerActivity extends Activity {
         finish();
     }
 
+    // ---- Player.Listener ----
+    @Override public void onPlaybackStateChanged(int state) {
+        if (state == Player.STATE_ENDED) { finish(); return; }
+        if (state == Player.STATE_READY) loading.setVisibility(View.GONE);
+    }
+    @Override public void onIsPlayingChanged(boolean isPlaying) {
+        playBtn.setText(isPlaying ? "\u23F8" : "\u25B6");
+    }
+    private boolean retriedHls;
+    @Override public void onPlayerError(PlaybackException e) {
+        // UnrecognizedInputFormat -> evtl. HLS-Stream ohne .m3u8-Endung: einmal mit HLS-Mime retry
+        if (!retriedHls && e.errorCode == PlaybackException.ERROR_CODE_PARSING_CONTAINER_UNSUPPORTED) {
+            retriedHls = true;
+            if (player != null) { player.release(); player = null; }
+            loading.setVisibility(View.VISIBLE);
+            status.setText("Versuche HLS ...");
+            final String u = streamUrl;
+            ui.postDelayed(() -> initPlayerHls(u), 300);
+            return;
+        }
+        loading.setVisibility(View.VISIBLE);
+        status.setText("Player-Fehler - externer Player wird geoeffnet");
+        handOffExternal(); // externer Player als Fallback
+    }
+
+    private void initPlayerHls(String url) {
+        DefaultHttpDataSource.Factory dsf = new DefaultHttpDataSource.Factory()
+                .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+        DefaultMediaSourceFactory msf = new DefaultMediaSourceFactory(dsf);
+        MediaItem mb = new MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build();
+        player = new ExoPlayer.Builder(this).build();
+        player.addListener(this);
+        player.setMediaSource(msf.createMediaSource(mb));
+        player.setVideoSurfaceView(surface);
+        player.prepare();
+        player.play();
+    }
+
+    @Override
+    protected void onPause() {
+        super.onPause();
+        if (player != null) player.pause();
+    }
+    @Override
+    protected void onResume() {
+        super.onResume();
+        if (player != null && !fellBack) player.play();
+    }
     @Override
     protected void onDestroy() {
         super.onDestroy();
+        ui.removeCallbacksAndMessages(null);
+        if (player != null) { player.release(); player = null; }
     }
 }

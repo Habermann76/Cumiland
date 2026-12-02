@@ -42,7 +42,8 @@ public class SiteActivity extends Activity {
     private static final int C_BG = Color.rgb(15, 15, 20);
     private static final int C_PANEL = Color.rgb(30, 30, 40);
     private static final int C_BTN = Color.rgb(45, 45, 58);
-    private static final int C_BTN_FOCUS = Color.rgb(255, 140, 0);
+    private static final int C_BTN_FOCUS = Color.argb(130, 80, 80, 110);
+    private static final int C_FOCUS_LINE = Color.argb(180, 200, 200, 220);
     private static final int C_TEXT = Color.rgb(235, 235, 240);
     private static final int C_DIM = Color.rgb(150, 150, 160);
 
@@ -114,7 +115,7 @@ public class SiteActivity extends Activity {
         root.addView(statusView);
 
         cursorView = new TextView(this);
-        cursorView.setTextColor(Color.rgb(255, 140, 0));
+        cursorView.setTextColor(Color.rgb(200, 200, 210));
         cursorView.setTextSize(14);
         cursorView.setGravity(Gravity.CENTER);
         cursorView.setSingleLine(true);
@@ -150,7 +151,7 @@ public class SiteActivity extends Activity {
         grid.setVerticalSpacing(14);
         grid.setHorizontalSpacing(14);
         grid.setStretchMode(GridView.STRETCH_COLUMN_WIDTH);
-        grid.setSelector(new android.graphics.drawable.ColorDrawable(Color.rgb(255, 140, 0)));
+        grid.setSelector(new android.graphics.drawable.ColorDrawable(C_BTN_FOCUS));
         grid.setDrawSelectorOnTop(true); // Kacheln haben eigene bg-Farbe - Fokus sonst unsichtbar
         adapter = new GridAdapter();
         grid.setAdapter(adapter);
@@ -207,7 +208,7 @@ public class SiteActivity extends Activity {
     private android.graphics.drawable.GradientDrawable frameDrawable() {
         android.graphics.drawable.GradientDrawable d = new android.graphics.drawable.GradientDrawable();
         d.setColor(C_PANEL);
-        d.setStroke((int) (5 * getResources().getDisplayMetrics().density), C_BTN_FOCUS);
+        d.setStroke((int) (3 * getResources().getDisplayMetrics().density), C_FOCUS_LINE);
         return d;
     }
 
@@ -447,7 +448,7 @@ public class SiteActivity extends Activity {
             final String label = t.getText().toString().trim();
             t.setOnFocusChangeListener((v, has) -> {
                 v.setBackground(has ? frameDrawable() : flatDrawable(C_PANEL));
-                ((TextView) v).setTextColor(has ? Color.BLACK : defaultCatColor(pos));
+                ((TextView) v).setTextColor(defaultCatColor(pos));
                 if (has) cursorView.setText("\u25B6 " + label);
             });
             return t;
@@ -492,7 +493,7 @@ public class SiteActivity extends Activity {
                 iv.setImageDrawable(null);
                 iv.setBackgroundColor(C_BTN);
                 tt.setText("  Weiter laden ...  ");
-                tt.setTextColor(Color.rgb(255, 140, 0));
+                tt.setTextColor(Color.rgb(200, 200, 210));
                 cell.setOnFocusChangeListener((vw, has) -> {
                     vw.setBackground(has ? frameDrawable() : flatDrawable(C_PANEL));
                     if (has) cursorView.setText("\u25B6 Weiter laden ...");

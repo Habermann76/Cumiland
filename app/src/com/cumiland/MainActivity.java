@@ -39,8 +39,8 @@ public class MainActivity extends Activity {
     private static final String PREFS = "cumiland";
     private static final int C_BG = Color.rgb(18, 18, 24);
     private static final int C_BTN = Color.rgb(45, 45, 58);
-    private static final int C_BTN_FOCUS = Color.rgb(255, 140, 0);
-    private static final int C_ROW_FOCUS = Color.rgb(255, 105, 180);
+    private static final int C_BTN_FOCUS = Color.argb(130, 80, 80, 110);
+    private static final int C_ROW_FOCUS = Color.argb(130, 80, 80, 110);
 
     private ListView list;
     private TextView statusView;
@@ -221,7 +221,7 @@ public class MainActivity extends Activity {
         b.setTextColor(Color.WHITE);
         b.setOnFocusChangeListener((v, has) -> {
             v.setBackgroundColor(has ? C_BTN_FOCUS : C_BTN);
-            b.setTextColor(has ? Color.BLACK : Color.WHITE);
+            b.setTextColor(Color.WHITE);
         });
     }
 
