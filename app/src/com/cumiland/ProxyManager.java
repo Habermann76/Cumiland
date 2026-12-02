@@ -550,6 +550,23 @@ public class ProxyManager {
      * den gewaehlten Remote-Proxy. Sonst direkt.
      */
     public String fetchText(String urlStr) throws Exception {
+        try {
+            return fetchTextOnce(urlStr);
+        } catch (Exception e) {
+            // www.-Variante versuchen (manche Sites blocken apex,
+            // leiten sonst per 301 auf www weiter)
+            try {
+                URL u = new URL(urlStr);
+                if (!u.getHost().startsWith("www.")) {
+                    URL v = new URL(u.getProtocol(), "www." + u.getHost(), u.getPort(), u.getFile());
+                    return fetchTextOnce(v.toString());
+                }
+            } catch (Exception ignored) {}
+            throw e;
+        }
+    }
+
+    private String fetchTextOnce(String urlStr) throws Exception {
         URL u = new URL(urlStr);
         int port = u.getPort() > 0 ? u.getPort() : 80;
         String path = u.getPath();
@@ -562,14 +579,37 @@ public class ProxyManager {
         return fetchDirect(u);
     }
 
+    private static final String BROWSER_UA =
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 " +
+            "(KHTML, like Gecko) Chrome/124.0.0.0 Safari/537.36";
+
     private String fetchDirect(URL u) throws Exception {
+        Exception last = null;
+        for (int attempt = 0; attempt < 2; attempt++) {
+            if (attempt > 0) {
+                try { Thread.sleep(800); } catch (InterruptedException ignored) {}
+            }
+            try {
+                return fetchDirectOnce(u);
+            } catch (Exception e) {
+                last = e;
+                // nur bei HTTP-Fehlern retryen (CF-Challenges sind oft transient)
+                if (e.getMessage() == null || !e.getMessage().startsWith("HTTP ")) break;
+            }
+        }
+        throw last;
+    }
+
+    private String fetchDirectOnce(URL u) throws Exception {
         java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
         c.setConnectTimeout(10000);
         c.setReadTimeout(20000);
-        c.setRequestProperty("User-Agent", "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36");
-        c.setRequestProperty("Accept", "text/html,application/xhtml+xml,*/*");
+        c.setRequestProperty("User-Agent", BROWSER_UA);
+        c.setRequestProperty("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8");
+        c.setRequestProperty("Accept-Language", "en-US,en;q=0.9");
         c.setRequestProperty("Accept-Encoding", "identity");
         c.setRequestProperty("Connection", "close");
+        c.setRequestProperty("Upgrade-Insecure-Requests", "1");
         int code = c.getResponseCode();
         InputStream in = code >= 400 ? c.getErrorStream() : c.getInputStream();
         if (in == null) { c.disconnect(); throw new Exception("HTTP " + code); }
@@ -605,8 +645,11 @@ public class ProxyManager {
         int[] head = readN(s, 4);
         if (head == null || head[1] != 0) throw new Exception("relay connect rep=" + (head != null ? head[1] : -1));
         String get = "GET " + path + " HTTP/1.1\r\nHost: " + host + "\r\n" +
-                "User-Agent: Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0 Safari/537.36\r\n" +
-                "Accept: text/html,application/xhtml+xml,*/*\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
+                "User-Agent: " + BROWSER_UA + "\r\n" +
+                "Accept: text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8\r\n" +
+                "Accept-Language: en-US,en;q=0.9\r\n" +
+                "Accept-Encoding: identity\r\nConnection: close\r\n" +
+                "Upgrade-Insecure-Requests: 1\r\n\r\n";
         out.write(get.getBytes("US-ASCII"));
         out.flush();
         String raw = readAll(in);
