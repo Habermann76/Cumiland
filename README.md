@@ -9,6 +9,10 @@ Geo-Blockades. Fernbedienungs-tauglich (D-Pad-Navigation).
 > Alters-Dialog. Inhalte werden von Drittseiten geladen - Cumiland
 > scrape/bündelt keine Videos selbst.
 
+> *„Jeder, der die Sünde tut, ist ein Knecht der Sünde."*
+> — Johannesevangelium 8,34 · Motto der App (und darauf basierender
+> Videotitel)
+
 ## Features
 
 - **220 Eintraege**: 169 Sites aus Cumination + 49 AWM-Netzwerk-UnterSites
