@@ -87,18 +87,29 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
   Token-URLs +, Image-Hosts (images./thumbs.) −, Video-Hosts +.
 - `WebScrapeActivity` — Auto Web-Scrape (seit fd784e5): lädt Seite in
   WebView (JS/CF/Age-Gate lösen sich selbst), extrahiert per DOM-JS
-  `{v:[{u,t,s}],c:[{u,t}]}` (img-Anker=Video, /category/-artige
-  Pfade=Kategorien, /out/-Redirects=Video). Startet AUTOMATISCH bei
-  jedem Scrape-Fehler (Site/Kategorie/Suche), ~35s Budget,
-  Ergebnis → `parseWebScrape` → `applyResult` (Status: „| Auto
-  Web-Scrape"). WICHTIG: stoppt eigenen Proxy-Tunnel während des
-  Scrapes (toter Proxy = SSL-Fehler im WebView!) und startet ihn in
+  `{v:[{u,t,s}],c:[{u,t}],n}` (img-Anker=Video, /category/-artige
+  Pfade=Kategorien, /out/-Redirects=Video, n=next-page). Startet
+  AUTOMATISCH bei jedem Scrape-Fehler (Site/Kategorie/Suche).
+  WICHTIG: stoppt eigenen Proxy-Tunnel während des Scrapes
+  (toter Proxy = SSL-Fehler im WebView!) und startet ihn in
   onDestroy wieder (`restoreTunnel`).
+  Extraktion ab `readyState!=='loading'` (NICHT 'complete' — Ads
+  blockieren complete ewig). Kategorien-only Landing (AWM):
+  steigt in bis zu MAX_DESCEND=3 Leaf-Kategorien ab
+  (LEAF_CAT-Pattern, Index-Links werden übersprungen), akkumuliert
+  Videos über MAX_PAGES=3 Folgeseiten (`link[rel=next]`/aria-label
+  "Next page"), Dedupe per URL. Caps: 400 Videos/Seite, 200 Cats.
 - `WebActivity` — WebView mit Ad-Redirect-Block (fremde Hauptframe-
   Domains werden abgefangen; malvertising wie „hello."-Seiten),
-  PLAYER-Bridge (schwebender ▶-Button bei video-Quellen → Auswahl →
-  PlayerActivity), TvCursor (MENU/Farbtasten, Edge-Scroll per JS,
-  Hover-dann-Klick).
+  AUSNAHME `/out/`-Redirects (AWM): outJumpsLeft=3 erlaubte
+  Host-Wechsel (out -> fhte.com -> faphouse.com), danach gilt
+  Ad-Block auf dem Ziel-Host. PLAYER-Bridge (schwebender ▶-Button
+  bei video-Quellen → Auswahl → PlayerActivity), TvCursor
+  (MENU/Farbtasten, Edge-Scroll per JS, Hover-dann-Klick).
+  Cookie-/Age-Wall-Auto-Akzept (`__cumilandCookies`, erste 60s
+  nach pageFinished): klickt per JS Buttons mit Accept-Text/
+  Accept-IDs — nötig weil Banner `pointer-events:none` haben
+  kann (Maus-Klick unmöglich!) und OK-Klick unzuverlässig ist.
 - `GlobalSearchActivity` — parallele Suche über alle Sites (16 Threads),
   Trefferzahlen pro Anbieter, Vorschau-Thumbnails, Suchbegriffe.
 - `ApkProvider`/`AppCatalog` — APK-Download (eigener HTTP-Download mit
@@ -114,6 +125,13 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
 
 ## Konventionen
 
+- **Fehlerklassen-generisch lösen (verbindlich):** Nach jedem Bugfix
+  prüfen, ob dieselbe Fehlerklasse auch an ANDEREN Stellen auftritt
+  (andere Sites, andere Activities, analoger Code-Pfad) und dort
+  ebenfalls generisch lösen — nicht nur die eine gemeldete Stelle
+  flicken. Beispiele aus der Praxis: readyState-'complete'-Warte
+  betraf ALLE Web-Scrapes; /out/-Redirect-Block betraf ALLE AWM-
+  Videos; Cookie-Wall ohne Klick traf ALLE Faphouse-Seiten.
 - Java 8-kompatibler Code, kein Lambdas über Android-API-Grenzen;
   UI-Arbeit nur auf dem Main-Thread (`Handler ui`), Netzwerk/IO in
   eigenen Threads.
@@ -183,8 +201,11 @@ site-status.json / sweep_report.py):**
 - **Geo-Sites**: Auto-Modus (Proxy/VPN/Opal) vorhanden, aber OVPN-API-
   Freigabe im OpenVPN-Dialog muss einmalig bestätigt werden;
   Belka-Profile brauchen Credentials (`C:\Users\haber\OpenVPN\belka-auth.txt`).
-- **AWM `/out/`-Videos**: Redirect-Ziel wechselt (fte.com,
-  analvids.com …) — WebView spielt, aber kein interner Stream.
+- **AWM `/out/`-Videos**: Redirect-Kette out → fhte.com →
+  **faphouse.com** (AWM = Faphouse-Netz!). WebView spielt die
+  Faphouse-Seite; Cookie-Wall wird auto-akzeptiert, „Video ansehen"/
+  Player ggf. per Maus-Klick. Kein direkter Stream (SPA-Quellen
+  via API, nicht im statischen HTML).
 - **Globale Suche**: HTTP-only (kein Web-Scrape — zu langsam für
   220 Sites); pro-Site-Suche nutzt Auto Web-Scrape.
 - **Player-Steuerung**: Fokus-Navigation manuell verdrahtet —

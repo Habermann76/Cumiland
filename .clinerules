@@ -21,8 +21,16 @@ Kurzfassung:
   Bevor ein neuer Ansatz gebaut wird: erst prüfen, ob eine
   bewährte Methode das schon löst.
 - **„Baustellen / Offene Punkte"**: was noch nicht funktioniert
-  (AWM `/out/`-Videos nur extern, Cam/Debrid-Sites, Geo-Block-
-  Restfälle) — nicht als „kaputt" melden, wenn dort gelistet.
+  (Cam/Debrid-Sites, Geo-Block-Restfälle, AWM-Videos nur via
+  WebView/Faphouse) — nicht als „kaputt" melden, wenn dort gelistet.
+- **Fehlerklassen-Denken (verbindlich)**: nach jedem Fix prüfen,
+  ob dieselbe Fehlerklasse auch anderswo auftritt (andere Sites/
+  Activities/analoge Pfade) und generisch lösen. In AGENTS.md
+  „Konventionen" als Regel dokumentiert.
+- **WebView/WebScrape-Fallen**: nie auf `readyState==='complete'`
+  warten (Ads blockieren); `/out/`-Redirects sind GEWOLLT
+  (outJumpsLeft); Cookie-Walls per JS auto-accepten
+  (pointer-events:none macht Maus-Klick unmöglich).
 - **Opal/Router-Arbeiten**: „Entwicklungsstand"-Abschnitt Opal +
   `OpalManager`-Architektur-Eintrag lesen — RPC-Fallen
   (`iface_name`, set_tunnel-Paramform) und Freifunk-TCP-only

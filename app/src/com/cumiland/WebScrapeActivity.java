@@ -41,19 +41,38 @@ public class WebScrapeActivity extends Activity {
     private int attempts;
     private boolean extracting;
     private boolean tunnelStopped;   // eigener Proxy-Tunnel war aktiv
-    private boolean descended;       // Kategorie-Seite nachgeladen?
     private JSONArray firstCats;     // Kategorien der Startseite
     private String fallbackInner;    // Startseiten-Ergebnis (Fallback)
+    private final java.util.HashSet<String> triedCats = new java.util.HashSet<>();
+    private final java.util.LinkedHashMap<String, JSONObject> accVids =
+            new java.util.LinkedHashMap<>();
+    private int descendTries;        // wie oft in eine Kategorie abgestiegen
+    private int vidPages;            // geladene Video-Seiten (Pagination)
+    private int emptyPolls;          // Extraktionen ohne Videos auf derselben Seite
+    private static final int MAX_DESCEND = 3;
+    private static final int MAX_PAGES = 3;      // ~360 Videos pro Kategorie
+    private static final int EMPTY_POLLS_NEEDED = 2;
 
     private static final int MAX_ATTEMPTS = 14;   // ~28s Gesamtbudget
     private static final long POLL_MS = 2000;
+    private final Runnable timeoutTask = new Runnable() {
+        @Override public void run() { timeout(); }
+    };
+
+    /** Leaf-Kategorie: /category/<slug>, /tag/<slug>, /pornstar/<slug> ...
+     *  Index-Seiten (/category, /a-z, /pornstar) haben keinen Slug -> keine Videos. */
+    private static final java.util.regex.Pattern LEAF_CAT = java.util.regex.Pattern.compile(
+            "/(categor\\w*|tags?|pornstars?|genres?|models?|collections?|channels?)/[^/?#]+",
+            java.util.regex.Pattern.CASE_INSENSITIVE);
 
     /** Generischer DOM-Extraktor: img-Anker = Videos, Text-Anker = Kategorien. */
     private static final String EXTRACT_JS =
         "(function(){"
-        + "var vids=[],cats=[],seen={};"
+        + "var vids=[],cats=[],seen={},nxt='';"
         + "var CAT=/(categor|tags?($|\\/|_)|genre|model|pornstar|channel|collection|playlist|search|login|signup|dmca|about|contact|privacy|terms|sitemap|rss|feed|\\/page\\/|\\/\\d+\\/?$)/i;"
         + "var VID=/(video|watch|view|tube|porn|sex|xxx|clip|movie|film|media|stream|play|\\/out\\/|\\/v\\/|\\/watch)/i;"
+        + "var ln=document.querySelector('link[rel=\"next\"]');"
+        + "if(ln&&ln.href)nxt=ln.href;"
         + "document.querySelectorAll('a[href]').forEach(function(a){"
         + "  var h=a.getAttribute('href'); if(!h)return;"
         + "  if(h.indexOf('javascript:')===0||h.indexOf('mailto:')===0||h.indexOf('#')===0)return;"
@@ -66,6 +85,10 @@ public class WebScrapeActivity extends Activity {
         + "  if(src&&src.indexOf('data:')===0)src='';"
         + "  var t=(a.getAttribute('title')||a.textContent||'').replace(/\\s+/g,' ').trim();"
         + "  if(t.length>140)t=t.slice(0,140);"
+        + "  if(!nxt){var rel=(a.getAttribute('rel')||'');"
+        + "    if(rel.indexOf('next')>=0||/next page/i.test(a.getAttribute('aria-label')||'')"
+        + "      ||/^\\s*(next|weiter|›|»)\\s*$/i.test(a.textContent||'')){"
+        + "      try{nxt=new URL(h,location.href).href}catch(e){}}}"
         + "  if(CAT.test(p)){"
         + "    if(!seen['c'+h]&&t.length>=2&&t.length<=90){seen['c'+h]=1;cats.push({u:h,t:t});}"
         + "    return;"
@@ -74,7 +97,7 @@ public class WebScrapeActivity extends Activity {
         + "    if(!seen['v'+h]&&t.length>=3){seen['v'+h]=1;vids.push({u:h,t:t,s:src});}"
         + "  }"
         + "});"
-        + "return JSON.stringify({v:vids.slice(0,100),c:cats.slice(0,80)});"
+        + "return JSON.stringify({v:vids.slice(0,400),c:cats.slice(0,200),n:nxt});"
         + "})()";
 
     @SuppressLint("SetJavaScriptEnabled")
@@ -112,10 +135,21 @@ public class WebScrapeActivity extends Activity {
             @Override public void onReceivedError(WebView view, int code,
                     String desc, String url) {
                 status.setText("Web-Scrape: Ladefehler " + code + " - " + desc);
+                android.util.Log.w("Cumiland", "webscrape err " + code + " " + url);
+            }
+            @Override public android.webkit.WebResourceResponse shouldInterceptRequest(
+                    WebView view, android.webkit.WebResourceRequest request) {
+                String u = request.getUrl().toString();
+                if (NetFilter.isAdUrl(u)) {
+                    return new android.webkit.WebResourceResponse("text/plain",
+                            "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+                }
+                return super.shouldInterceptRequest(view, request);
             }
             @Override public void onPageFinished(WebView view, String url) {
                 attempts = 0;
                 extracting = false;
+                emptyPolls = 0;
                 status.setText("Web-Scrape: extrahiere ...");
                 ui.postDelayed(poll, 1500);
             }
@@ -142,7 +176,7 @@ public class WebScrapeActivity extends Activity {
         } else {
             web.loadUrl(url);
         }
-        ui.postDelayed(this::timeout, 55000);
+        ui.postDelayed(timeoutTask, 55000);
     }
 
     private int tunnelWaits;
@@ -172,7 +206,9 @@ public class WebScrapeActivity extends Activity {
             attempts++;
             if (attempts > MAX_ATTEMPTS) { timeout(); return; }
             web.evaluateJavascript(
-                    "(document.readyState==='complete'?'1':'0')",
+                    // 'interactive' reicht - Videos/Kategorien sind
+                    // server-gerendert; 'complete' wartet ewig auf Ads.
+                    "(document.readyState==='loading'?'0':'1')",
                     rs -> {
                         boolean ready = "\"1\"".equals(rs);
                         if (ready && !extracting) {
@@ -195,33 +231,75 @@ public class WebScrapeActivity extends Activity {
                 JSONObject j = new JSONObject(inner);
                 int nv = j.optJSONArray("v") != null ? j.getJSONArray("v").length() : 0;
                 int nc = j.optJSONArray("c") != null ? j.getJSONArray("c").length() : 0;
-                // Kategorie-only Landing (AWM-Startseiten): einmal in die
-                // erste Kategorie absteigen und dort die Videos holen
-                if (!descended && nv == 0 && nc >= 3) {
-                    descended = true;
-                    firstCats = j.optJSONArray("c");
-                    fallbackInner = inner; // Startseite bleibt nutzbar
-                    JSONObject c0 = firstCats.optJSONObject(0);
-                    String cu = c0 != null ? c0.optString("u") : "";
-                    if (cu.startsWith("http")) {
-                        status.setText("Web-Scrape: lade Kategorie-Seite ...");
-                        extracting = false;
-                        attempts = 0;
-                        web.loadUrl(cu);
+                android.util.Log.i("Cumiland", "webscrape x: v=" + nv
+                        + " c=" + nc + " acc=" + accVids.size()
+                        + " tries=" + descendTries + " pg=" + vidPages
+                        + " n=" + j.optString("n", "").length());
+                if (nv == 0) {
+                    emptyPolls++;
+                    // Kategorie-only Landing (AWM-Startseiten): in eine
+                    // Leaf-Kategorie absteigen und dort die Videos holen.
+                    // Erst nach EMPTY_POLLS_NEEDED leeren Extraktionen -
+                    // JS-gerenderte Grids brauchen etwas laenger.
+                    if (firstCats == null && nc >= 3) {
+                        firstCats = j.optJSONArray("c");
+                        fallbackInner = inner; // Startseite bleibt nutzbar
+                    }
+                    if (firstCats != null && emptyPolls >= EMPTY_POLLS_NEEDED
+                            && descendTries < MAX_DESCEND) {
+                        String cu = nextCatUrl();
+                        if (cu != null) {
+                            descendTries++;
+                            status.setText("Web-Scrape: lade Kategorie-Seite "
+                                    + descendTries + "/" + MAX_DESCEND + " ...");
+                            extracting = false;
+                            attempts = 0;
+                            emptyPolls = 0;
+                            ui.removeCallbacks(timeoutTask);
+                            ui.postDelayed(timeoutTask, 55000);
+                            web.loadUrl(cu);
+                            return;
+                        }
+                    }
+                    if (firstCats != null && fallbackInner != null
+                            && descendTries >= MAX_DESCEND) {
+                        // Alle Kategorie-Versuche ohne Videos -> was
+                        // akkumuliert wurde (oder Startseite) liefern
+                        if (!accVids.isEmpty()) {
+                            status.setText("Web-Scrape: " + accVids.size() + " Videos");
+                            ui.postDelayed(this::deliverAccumulated, 400);
+                        } else {
+                            Intent out = new Intent();
+                            out.putExtra(RESULT_ITEMS, fallbackInner);
+                            status.setText("Web-Scrape: nur Kategorien gefunden");
+                            ui.postDelayed(() -> { setResult(RESULT_OK, out); finish(); }, 400);
+                        }
                         return;
                     }
-                }
-                if (nv + nc > 0) {
-                    if (descended && firstCats != null) {
-                        if (nv > 0) {
-                            // Startseiten-Kategorien behalten, Videos der
-                            // Kategorie-Seite liefern
-                            j.put("c", firstCats);
-                            inner = j.toString();
-                        } else {
-                            // Kategorie-Seite ohne Videos -> Startseite
-                            inner = fallbackInner;
+                } else {
+                    emptyPolls = 0;
+                    if (firstCats != null) {
+                        // Descend-Modus: Videos ueber Folgeseiten
+                        // akkumulieren (AWM: ~120/Seite, ?page=N)
+                        mergeVids(j.optJSONArray("v"));
+                        vidPages++;
+                        String nxt = j.optString("n", "");
+                        if (!nxt.isEmpty() && vidPages < MAX_PAGES) {
+                            status.setText("Web-Scrape: Seite "
+                                    + (vidPages + 1) + "/" + MAX_PAGES + " ...");
+                            extracting = false;
+                            attempts = 0;
+                            emptyPolls = 0;
+                            ui.removeCallbacks(timeoutTask);
+                            ui.postDelayed(timeoutTask, 55000);
+                            web.loadUrl(nxt);
+                            return;
                         }
+                        JSONObject out = new JSONObject();
+                        out.put("v", new JSONArray(accVids.values()));
+                        out.put("c", firstCats);
+                        inner = out.toString();
+                        nv = accVids.size();
                     }
                     Intent out = new Intent();
                     out.putExtra(RESULT_ITEMS, inner);
@@ -237,10 +315,57 @@ public class WebScrapeActivity extends Activity {
         });
     }
 
+    /** Videos einer Seite dedupliziert in accVids sammeln. */
+    private void mergeVids(JSONArray arr) {
+        if (arr == null) return;
+        for (int i = 0; i < arr.length(); i++) {
+            JSONObject v = arr.optJSONObject(i);
+            if (v == null) continue;
+            String u = v.optString("u", "");
+            if (!u.isEmpty() && !accVids.containsKey(u)) accVids.put(u, v);
+        }
+    }
+
+    /** Akkumulierte Videos + Startseiten-Kategorien als Ergebnis. */
+    private void deliverAccumulated() {
+        try {
+            JSONObject out = new JSONObject();
+            out.put("v", new JSONArray(accVids.values()));
+            out.put("c", firstCats != null ? firstCats : new JSONArray());
+            Intent i = new Intent();
+            i.putExtra(RESULT_ITEMS, out.toString());
+            setResult(RESULT_OK, i);
+        } catch (Exception e) {
+            setResult(RESULT_CANCELED);
+        }
+        finish();
+    }
+
+    /** Nächste noch nicht probierte Kategorie; Leaf-Links werden
+     *  bevorzugt, Index-Links (/category, /a-z) nur als Fallback. */
+    private String nextCatUrl() {
+        if (firstCats == null) return null;
+        String fallback = null;
+        for (int i = 0; i < firstCats.length(); i++) {
+            JSONObject c = firstCats.optJSONObject(i);
+            if (c == null) continue;
+            String u = c.optString("u", "");
+            if (!u.startsWith("http") || triedCats.contains(u)) continue;
+            triedCats.add(u);
+            try {
+                String path = new java.net.URL(u).getPath();
+                if (LEAF_CAT.matcher(path).find()) return u;
+            } catch (Exception ignored) { }
+            if (fallback == null) fallback = u;
+        }
+        return fallback;
+    }
+
     private void timeout() {
         if (isFinishing()) return;
-        // Kategorie-Abstieg lief ins Timeout -> Startseiten-Ergebnis
-        // (Kategorien) trotzdem zurueckgeben statt alles zu verwerfen
+        // Kategorie-Abstieg lief ins Timeout -> Akkumulation oder
+        // Startseiten-Ergebnis trotzdem zurueckgeben
+        if (!accVids.isEmpty()) { deliverAccumulated(); return; }
         if (fallbackInner != null) {
             Intent out = new Intent();
             out.putExtra(RESULT_ITEMS, fallbackInner);

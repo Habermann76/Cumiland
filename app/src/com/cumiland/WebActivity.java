@@ -31,12 +31,21 @@ public class WebActivity extends Activity {
     private String siteRegion = "";
     private boolean geoRetried;
     private String pageHost = "";
+    private int outJumpsLeft;   // /out/-Redirect-Kette (AWM -> Faphouse & Co.)
     private ProxyManager pm;
     private TextView playerBtn;
+    private long pageFinishedAt;
     private final android.os.Handler ui = new android.os.Handler(android.os.Looper.getMainLooper());
     private final Runnable mediaPoll = new Runnable() {
         @Override public void run() {
             if (web == null) return;
+            // Cookie-/Age-Wall in den ersten ~60s automatisch
+            // akzeptieren (Maus-Klick scheitert oft an
+            // pointer-events:none-Bannern)
+            if (System.currentTimeMillis() - pageFinishedAt < 60000) {
+                web.evaluateJavascript(
+                        "(window.__cumilandCookies?window.__cumilandCookies():null)", null);
+            }
             web.evaluateJavascript(
                     "(window.__cumilandMedia?window.__cumilandMedia():'[]')",
                     val -> {
@@ -104,12 +113,33 @@ public class WebActivity extends Activity {
                         String hl = h.toLowerCase(), pl = pageHost.toLowerCase();
                         boolean same = hl.equals(pl) || hl.endsWith("." + pl) || pl.endsWith("." + hl);
                         if (!same) {
+                            // /out/-Redirectoren (AWM-Netz): die Kette
+                            // out -> Tube-Host -> Videoseite ist der
+                            // GEWollte Weg - begrenzt erlauben,
+                            // danach gilt wieder Ad-Block auf dem Ziel.
+                            if (outJumpsLeft > 0) {
+                                outJumpsLeft--;
+                                pageHost = hl;
+                                android.util.Log.i("Cumiland", "allow out-redirect -> " + u);
+                                return false;
+                            }
                             android.util.Log.i("Cumiland", "block ad-redirect -> " + u);
                             return true;
                         }
                     }
                 }
                 return false;
+            }
+
+            @Override
+            public android.webkit.WebResourceResponse shouldInterceptRequest(
+                    WebView view, android.webkit.WebResourceRequest request) {
+                String u = request.getUrl().toString();
+                if (NetFilter.isAdUrl(u)) {
+                    return new android.webkit.WebResourceResponse("text/plain",
+                            "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+                }
+                return super.shouldInterceptRequest(view, request);
             }
 
             @Override
@@ -137,6 +167,7 @@ public class WebActivity extends Activity {
                     }
                 } catch (Exception ignored) {}
                 injectMediaBridge(view);
+                pageFinishedAt = System.currentTimeMillis();
             }
         });
 
@@ -145,6 +176,8 @@ public class WebActivity extends Activity {
         siteRegion = getIntent().getStringExtra("region");
         if (siteRegion == null) siteRegion = "";
         try { pageHost = Uri.parse(url).getHost(); } catch (Exception ignored) {}
+        // AWM-/out/-Links: Redirect-Kette zum Video-Host zulassen
+        outJumpsLeft = (url != null && url.contains("/out/")) ? 3 : 0;
         if (title != null) setTitle(title);
         if (url != null) web.loadUrl(url);
 
@@ -191,9 +224,26 @@ public class WebActivity extends Activity {
         ui.postDelayed(mediaPoll, 2500);
     }
 
-    /** JS-Bridge: sammelt Video-Quellen aus video-Tags + Player-APIs. */
+    /** JS-Bridge: Cookie-Banner akzeptieren + Video-Quellen sammeln. */
     private void injectMediaBridge(WebView view) {
-        String js = "window.__cumilandMedia=function(){"
+        String js = "window.__cumilandCookies=function(){"
+                + "var acc=/accept all|alle cookies akzeptieren|accept cookies|i agree|zustimmen|akzeptieren|allow all|got it|verstanden|einverstanden/i;"
+                + "var rej=/ablehnen|reject|decline|manage|einstellungen|optionen/i;"
+                + "var scope=document.querySelectorAll('#cookie-wall,#CybotCookiebotDialog,#cookiebot,[id*=cookie-wall],[class*=cookie-wall],[class*=cookiebot],[id*=cookiebot],[class*=Cookiebot],[id*=Cybot],[class*=consent],[id*=consent],[class*=gdpr],[id*=gdpr],[class*=cookie-dialog],[id*=cookie-dialog],[class*=CookieDialog],[id*=CookieDialog],[class*=cookie-banner],[id*=cookie-banner],[class*=CookieBanner],[id*=CookieBanner]');"
+                + "var els=[];"
+                + "for(var i=0;i<scope.length;i++){var b=scope[i].querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]');for(var j=0;j<b.length;j++)els.push(b[j]);}"
+                + "var ids=document.querySelectorAll('[id$=-accept],[data-testid$=-accept],[id*=AcceptAll],[id*=accept-all],[id*=AllowAll],[id*=allow-all]');"
+                + "for(var m=0;m<ids.length;m++){var t2=((ids[m].textContent||'')+'').replace(/\\s+/g,' ').trim();"
+                + "if(t2.length>=3&&t2.length<=70&&acc.test(t2)&&!rej.test(t2)){try{ids[m].click();return 'id:'+t2.slice(0,40)}catch(e){}}}"
+                + "var hasCookie=/cookie/i.test(document.body?(document.body.innerText||''):'');"
+                + "if(!els.length&&hasCookie)els=document.querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]');"
+                + "for(var k=0;k<els.length;k++){var e=els[k];"
+                + "var t=((e.textContent||e.value||e.getAttribute('aria-label')||'')+'').replace(/\\s+/g,' ').trim();"
+                + "if(t.length<3||t.length>70)continue;"
+                + "if(rej.test(t))continue;"
+                + "if(acc.test(t)){try{e.click();return 'clicked:'+t.slice(0,40)}catch(err){}}}"
+                + "return ''};"
+                + "window.__cumilandMedia=function(){"
                 + "var out=[];"
                 + "try{document.querySelectorAll('video').forEach(function(v){"
                 + "var s=v.currentSrc||v.src;"
