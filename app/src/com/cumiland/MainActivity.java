@@ -184,6 +184,12 @@ public class MainActivity extends Activity {
             list.requestFocus();
             list.setSelection(0);
         });
+
+        // Spenden-Hinweis einmalig beim Start (wegklickbar, Settings wiederholbar)
+        if (!sp.getBoolean("donate_seen", false)) {
+            sp.edit().putBoolean("donate_seen", true).apply();
+            ui.postDelayed(() -> DonateDialog.show(MainActivity.this), 2000);
+        }
     }
 
     /** TV-tauglicher Fokus-Style: orangener Hintergrund + dunkle Schrift bei Fokus. */
@@ -510,7 +516,8 @@ public class MainActivity extends Activity {
                 "Auto-Land: " + AutoGeo.countryLabel(AutoGeo.getCountry(this)),
                 "Opal Router (GL.iNet) ...",
                 "Sprache: " + Translator.langLabel(this),
-                "Suchbegriffe ..."
+                "Suchbegriffe ...",
+                "Spenden / Ueber ..."
         };
         new AlertDialog.Builder(this)
                 .setTitle("Einstellungen")
@@ -535,6 +542,7 @@ public class MainActivity extends Activity {
                         case 9: opalMenu(); break;
                         case 10: pickLanguage(); break;
                         case 11: editSearchTerms(); break;
+                        case 12: DonateDialog.show(this); break;
                     }
                 })
                 .show();

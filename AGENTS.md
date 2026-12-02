@@ -115,6 +115,12 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
 - `ApkProvider`/`AppCatalog` — APK-Download (eigener HTTP-Download mit
   Fortschritt) + kuratierte/Live-Player- & OVPN-Client-Kataloge
   (TechDoctorUK/DocSquiffy-Quellen).
+- `DonateDialog` — Ko-fi-Spenden-Dialog (ko-fi.com/Habermann76, QR via
+  api.qrserver.com im SysPilot-Stil): einmalig beim ersten Start
+  (Pref `donate_seen`), wiederholbar ueber Einstellungen →
+  „Spenden / Ueber". TV-Falle: ScrollView braucht FESTE Hoehe
+  (~36% Screen), sonst wachsen Dialog+Buttons ueber den Screen und
+  die Button-Leiste wird abgeschnitten (kam so!).
 - `TvCursor` — Downloader-artiger Mauszeiger: MENU-Taste schaltet ein,
   D-Pad bewegt (Halten = schneller), OK/ENTER klickt per synthetischem
   MotionEvent an der Cursor-Position (funktioniert auf Buttons, Grid-
