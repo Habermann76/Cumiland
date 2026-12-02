@@ -7,8 +7,13 @@ ADB = ["adb", "-s", "192.168.8.120:5555"]
 PKG = "com.cumiland"
 
 def sh(*args, timeout=30):
-    return subprocess.run(ADB + list(args), capture_output=True, text=True,
-                          timeout=timeout, encoding="utf-8", errors="replace").stdout
+    for attempt in range(2):
+        try:
+            return subprocess.run(ADB + list(args), capture_output=True, text=True,
+                                  timeout=timeout, encoding="utf-8", errors="replace").stdout
+        except subprocess.TimeoutExpired:
+            if attempt == 1: return ""
+            time.sleep(2)
 
 def tap(x, y):
     sh("shell", "input", "tap", str(int(x)), str(int(y)))
@@ -105,28 +110,34 @@ def run_site(site_id, title):
         res["stage"] = "app-not-foreground"; return res
     # EditText kann einen Moment dauern (Fenster-Fokus raced mit stale windows)
     et = None
-    for _ in range(8):
-        time.sleep(1.2)
+    for _ in range(6):
+        time.sleep(1.0)
         root = dump()
         et = find_edittext(root) if root is not None else None
         if et is not None: break
     if et is None:
         res["stage"] = "main-no-edittext"; return res
     # Tippen + verifizieren (input text ist flaky - evtl. mehrmals)
-    # query = Titel (ids wie awm-* matchen url/title nicht)
-    query = title.replace(" ", "%s")
+    # query = Titel ohne Klammern (ids wie awm-* matchen url/title nicht);
+    # Sonderzeichen wie ' kann input text nicht -> site_id als Fallback
+    query_plain = re.sub(r"\s*\([^)]*\)", "", title).strip()
+    queries = [query_plain]
+    if query_plain != site_id: queries.append(site_id)
     typed = False
-    for _ in range(3):
-        c = center(et); tap(*c); time.sleep(0.6)
-        sh("shell", "input", "text", query)
-        time.sleep(1.0)
-        root = dump()
-        et2 = find_edittext(root) if root is not None else None
-        if et2 is not None and node_text(et2).lower() == title.lower():
-            typed = True; break
-        # Feld leeren und nochmal
-        for _ in range(30):
-            sh("shell", "input", "keyevent", "KEYCODE_DEL")
+    root = None
+    for qp in queries:
+        query = qp.replace(" ", "%s")
+        for _ in range(3):
+            c = center(et); tap(*c); time.sleep(0.6)
+            sh("shell", "input", "text", query)
+            time.sleep(1.0)
+            root = dump()
+            et2 = find_edittext(root) if root is not None else None
+            if et2 is not None and node_text(et2).lower() == qp.lower():
+                typed = True; break
+            for _ in range(30):
+                sh("shell", "input", "keyevent", "KEYCODE_DEL")
+        if typed: break
     if not typed:
         res["stage"] = "type-failed"
         res["notes"] = status_texts(root) if root is not None else []
@@ -153,10 +164,10 @@ def run_site(site_id, title):
         res["stage"] = "site-activity-missing"
         res["activity"] = top_activity()
         return res
-    deadline = time.time() + 18
+    deadline = time.time() + 10
     root = None
     while time.time() < deadline:
-        time.sleep(3)
+        time.sleep(2.5)
         root = dump()
         if root is None: continue
         sts = status_texts(root)
@@ -176,7 +187,7 @@ def run_site(site_id, title):
                 vids_btn = n; break
         if vids_btn is not None:
             tap(*center(vids_btn))
-            deadline = time.time() + 15
+            deadline = time.time() + 9
             while time.time() < deadline:
                 time.sleep(3)
                 root = dump()
@@ -193,7 +204,7 @@ def run_site(site_id, title):
     c = center(tile); tap(*c)
     # warte auf Stream-Resolve (max 20s), chooser-Dialog beruecksichtigen
     stream_found = False
-    deadline = time.time() + 20
+    deadline = time.time() + 12
     while time.time() < deadline and not stream_found:
         time.sleep(3)
         lg = logcat()
@@ -224,6 +235,15 @@ def run_site(site_id, title):
 def main():
     sites = json.load(open(sys.argv[1] if len(sys.argv) > 1 else "sweep_sites.json", encoding="utf-8"))
     results = []
+    try:
+        results = json.load(open("sweep_results.json", encoding="utf-8"))
+    except Exception:
+        pass
+    TOOLING_FAIL = {"exception", "type-failed", "app-not-foreground",
+                   "main-no-edittext", "site-activity-missing"}
+    done = {r["id"] for r in results if r.get("stage") not in TOOLING_FAIL}
+    sites = [s for s in sites if (s["id"] if isinstance(s, dict) else s) not in done]
+    print(f"noch {len(sites)} Sites ({len(done)} erledigt)", flush=True)
     for s in sites:
         sid, title = (s["id"], s["title"]) if isinstance(s, dict) else (s, s)
         print(f"=== {sid} ({title}) ===", flush=True)

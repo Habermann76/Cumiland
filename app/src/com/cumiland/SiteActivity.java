@@ -1,6 +1,7 @@
 package com.cumiland;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.graphics.Bitmap;
 import android.graphics.BitmapFactory;
@@ -280,6 +281,9 @@ public class SiteActivity extends Activity {
                     UserStore.noteScrapeResult(this, siteId, 0, 0, r.error);
                     statusView.setText("Fehler: " + r.error);
                     Toast.makeText(this, "Scrape fehlgeschlagen: " + r.error, Toast.LENGTH_LONG).show();
+                    // Scraper kommt nicht weiter (JS/CF-Schutz/Exotik):
+                    // Seite trotzdem im WebView oeffnen - loest sich oft selbst
+                    ui.postDelayed(() -> offerWebView(r.error), 600);
                     return;
                 }
                 autoAttempts = 0;
@@ -611,6 +615,19 @@ public class SiteActivity extends Activity {
     private void loadMore() {
         if (nextUrl == null || loading) return;
         load(nextUrl, currentLabel + " (weiter)", true);
+    }
+
+    /** Scrape-Fehler: Nutzer fragen, ob die Seite im WebView geöffnet wird. */
+    private void offerWebView(String error) {
+        new AlertDialog.Builder(this)
+                .setTitle("Seite laden fehlgeschlagen")
+                .setMessage("Scraper: " + error
+                        + "\n\nDie Seite im Browser (WebView) oeffnen?\n"
+                        + "JS-/Alters-Pruefungen loesen sich dort von selbst.")
+                .setPositiveButton("Oeffnen", (d, w) ->
+                        openWeb(currentUrl(), currentLabel.isEmpty() ? siteTitle : currentLabel))
+                .setNegativeButton("Hier bleiben", null)
+                .show();
     }
 
     private void openWeb(String url, String title) {

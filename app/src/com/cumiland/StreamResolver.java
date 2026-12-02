@@ -166,7 +166,9 @@ public class StreamResolver {
      *  /thumbs//preview/-Pfade und .mp4/-als-Verzeichnis rausfiltern. */
     private static boolean looksPlayable(String u) {
         String l = u.toLowerCase();
+        if (l.contains("{") || l.contains("}")) return false;  // Template-Platzhalter
         String path = l.split("\\?", 2)[0];   // Query weg fuer Pfad-Checks
+        if (path.contains("/favicon")) return false;
         if (path.matches(".*\\.mp4/.+")) return false;          // Thumb-Pfad-Muster (.mp4/<mehr>)
         if (path.matches(".*\\.(mp4|webm|m3u8)/$")) return false; // .mp4/ als "Verzeichnis" = Preview-Clip
         if (path.matches(".*\\.(jpg|jpeg|png|gif|webp)$")) return false;
