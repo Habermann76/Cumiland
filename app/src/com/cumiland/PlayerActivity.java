@@ -175,6 +175,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
     }
 
     private void resolveAndPlay() {
+        loading.setVisibility(View.VISIBLE);
         status.setText("Video wird vorbereitet ...");
         new Thread(() -> {
             StreamResolver.Result r = StreamResolver.resolveAll(pageUrl, pm);
@@ -206,6 +207,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
 
     /** Fernbedienungs-Waehler: direkte Streams + Player-Embeds + WebView. */
     private void showChooser(StreamResolver.Result r) {
+        loading.setVisibility(View.GONE); // kein ewig drehender Loader dahinter
         List<String> labels = new ArrayList<>();
         List<String> urls = new ArrayList<>();
         List<Boolean> isEmbed = new ArrayList<>();
@@ -221,7 +223,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
         }
         labels.add("Seite im Browser oeffnen");
         CharSequence[] items = labels.toArray(new CharSequence[0]);
-        new AlertDialog.Builder(this)
+        AlertDialog dlg = new AlertDialog.Builder(this)
                 .setTitle("Videoquelle waehlen")
                 .setItems(items, (d, which) -> {
                     if (which == urls.size()) { fallback(null); return; }
@@ -235,8 +237,11 @@ public class PlayerActivity extends Activity implements Player.Listener {
                         play(u);
                     }
                 })
-                .setCancelable(false)
-                .show();
+                .setCancelable(true)
+                .create();
+        // Abbrechen (BACK) -> WebView-Fallback, nicht im Dialog gefangen
+        dlg.setOnCancelListener(d -> fallback(null));
+        dlg.show();
     }
 
     private static String hostOf(String u) {
