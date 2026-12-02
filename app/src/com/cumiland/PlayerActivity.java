@@ -61,6 +61,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Runnable hideCtl;
     private int depth; // Embed-Rekursion (Player-in-Player) begrenzen
+    private StreamResolver.Result lastResult; // fuer "Videoquelle"-Button
 
     private static final String[] PREF_PLAYERS = {
             "org.videolan.vlc",
@@ -108,34 +109,53 @@ public class PlayerActivity extends Activity implements Player.Listener {
                 ViewGroup.LayoutParams.WRAP_CONTENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.CENTER);
         root.addView(loading, clp);
 
-        // Controller (unten)
+        // Controller (Kodi-Style, unten rechts): Seekbar + Zeit,
+        // darunter vertikale Button-Liste - hoch/runter waehlt, OK drueckt
         controller = new LinearLayout(this);
-        controller.setOrientation(LinearLayout.HORIZONTAL);
-        controller.setGravity(Gravity.CENTER_VERTICAL);
-        controller.setBackgroundColor(0xCC000000);
-        controller.setPadding(20, 10, 20, 10);
+        controller.setOrientation(LinearLayout.VERTICAL);
+        controller.setBackgroundColor(0xDD101010);
+        controller.setPadding(16, 10, 16, 10);
         controller.setVisibility(View.GONE);
 
-        playBtn = new TextView(this);
-        playBtn.setTextColor(Color.WHITE);
-        playBtn.setTextSize(22);
-        playBtn.setText("\u23F8"); // play/pause icon
-        playBtn.setPadding(20, 0, 20, 0);
-        controller.addView(playBtn);
+        // Obere Zeile: Seekbar + Zeit
+        LinearLayout seekRow = new LinearLayout(this);
+        seekRow.setOrientation(LinearLayout.HORIZONTAL);
+        seekRow.setGravity(Gravity.CENTER_VERTICAL);
+
+        playBtn = ctlBtn("Play");
+        playBtn.setOnClickListener(v -> togglePlay());
+        seekRow.addView(playBtn);
 
         seek = new SeekBar(this);
         LinearLayout.LayoutParams slp = new LinearLayout.LayoutParams(0, ViewGroup.LayoutParams.WRAP_CONTENT, 1f);
+        slp.leftMargin = 12;
+        slp.rightMargin = 12;
         seek.setLayoutParams(slp);
-        controller.addView(seek);
+        seek.setFocusable(false); // D-Pad bleibt bei den Buttons/Seek-Keys
+        seekRow.addView(seek);
 
         timeTxt = new TextView(this);
         timeTxt.setTextColor(Color.WHITE);
         timeTxt.setTextSize(13);
-        timeTxt.setPadding(20, 0, 0, 0);
-        controller.addView(timeTxt);
+        timeTxt.setPadding(0, 0, 8, 0);
+        seekRow.addView(timeTxt);
+        controller.addView(seekRow);
 
+        // Transport-Buttons (fokussierbar -> D-Pad hoch/runter waehlt)
+        ctlBtn2("Stopp", this::stopPlayback);
+        ctlBtn2("30s zurueck", () -> seekBy(-30000));
+        ctlBtn2("10s zurueck", () -> seekBy(-10000));
+        ctlBtn2("10s vor", () -> seekBy(10000));
+        ctlBtn2("30s vor", () -> seekBy(30000));
+        ctlBtn2("Externer Player", this::handOffExternal);
+        ctlBtn2("Videoquelle", this::reopenChooser);
+        ctlBtn2("Schliessen", this::finish);
+
+        int cw = (int) (340 * getResources().getDisplayMetrics().density);
         FrameLayout.LayoutParams cup = new FrameLayout.LayoutParams(
-                ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
+                cw, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM | Gravity.END);
+        cup.bottomMargin = 24;
+        cup.rightMargin = 24;
         root.addView(controller, cup);
 
         // Externer Player Button (oben rechts)
@@ -163,6 +183,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
     }
 
     private void onResolved(StreamResolver.Result r) {
+        lastResult = r;
         // Genau ein direkter Stream -> sofort abspielen
         if (r.streams.size() == 1 && r.embeds.isEmpty()) {
             play(r.streams.get(0));
@@ -233,6 +254,16 @@ public class PlayerActivity extends Activity implements Player.Listener {
         return "";
     }
 
+    /** "Videoquelle"-Button: gespeicherte Kandidatenliste erneut zeigen. */
+    private void reopenChooser() {
+        if (lastResult == null
+                || (lastResult.streams.isEmpty() && lastResult.embeds.isEmpty())) {
+            Toast.makeText(this, "Keine Quellenliste vorhanden", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        showChooser(lastResult);
+    }
+
     private void play(String url) {
         streamUrl = url;
         android.util.Log.i("Cumiland", "player stream=" + url);
@@ -264,7 +295,6 @@ public class PlayerActivity extends Activity implements Player.Listener {
         });
 
         // Controller-Logik
-        playBtn.setOnClickListener(v -> togglePlay());
         seek.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener() {
             public void onProgressChanged(SeekBar s, int p, boolean u) {
                 if (u && player != null) player.seekTo(p);
@@ -296,7 +326,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
                 if (!seek.isPressed()) seek.setProgress((int) Math.min(pos, Integer.MAX_VALUE));
                 timeTxt.setText(fmt(pos) + " / " + fmt(dur));
             }
-            playBtn.setText(player.isPlaying() ? "\u23F8" : "\u25B6");
+            playBtn.setText(player.isPlaying() ? "Pause" : "Play");
             tick();
         }, 500);
     }
@@ -305,6 +335,49 @@ public class PlayerActivity extends Activity implements Player.Listener {
         if (ms < 0) return "--:--";
         long s = ms / 1000;
         return String.format("%d:%02d:%02d", s / 3600, (s % 3600) / 60, s % 60);
+    }
+
+    /** Controller-Button: fokussierbar (D-Pad), oranger Fokus-Rahmen. */
+    private TextView ctlBtn(String label) {
+        return ctlBtn(label, null);
+    }
+
+    private TextView ctlBtn(String label, Runnable action) {
+        TextView b = new TextView(this);
+        b.setText(label);
+        b.setTextColor(Color.WHITE);
+        b.setTextSize(18);
+        b.setGravity(Gravity.CENTER);
+        int pad = (int) (10 * getResources().getDisplayMetrics().density);
+        b.setPadding(pad, pad / 2, pad, pad / 2);
+        styleCtl(b);
+        b.setFocusable(true);
+        b.setClickable(true);
+        if (action != null) b.setOnClickListener(v -> action.run());
+        return b;
+    }
+
+    /** Button in die Controller-Liste haengen. */
+    private void ctlBtn2(String label, Runnable action) {
+        controller.addView(ctlBtn(label, action));
+    }
+
+    private void styleCtl(TextView b) {
+        b.setBackgroundColor(0x00000000);
+        b.setOnFocusChangeListener((v, has) -> {
+            android.graphics.drawable.GradientDrawable d =
+                    new android.graphics.drawable.GradientDrawable();
+            d.setColor(has ? 0x66FF8800 : 0x00000000);
+            if (has) d.setStroke(3, 0xFFFF8800);
+            v.setBackground(d);
+        });
+    }
+
+    private void stopPlayback() {
+        if (player == null) return;
+        player.pause();
+        player.seekTo(0);
+        showController();
     }
 
     private void togglePlay() {
@@ -316,6 +389,8 @@ public class PlayerActivity extends Activity implements Player.Listener {
     private void showController() {
         controller.setVisibility(View.VISIBLE);
         controllerVisible = true;
+        // Fokus auf den Play-Button, damit hoch/runter die Liste bedient
+        ui.post(() -> { if (controllerVisible && !controller.hasFocus()) playBtn.requestFocus(); });
         scheduleHide();
     }
 
@@ -329,16 +404,23 @@ public class PlayerActivity extends Activity implements Player.Listener {
     public boolean onKeyDown(int code, KeyEvent ev) {
         if (code == KeyEvent.KEYCODE_DPAD_CENTER || code == KeyEvent.KEYCODE_ENTER
                 || code == KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE) {
-            if (ev.isLongPress()) { handOffExternal(); return true; }
+            // OK = immer nur Play/Pause - externer Player nur ueber den
+            // sichtbaren Button (Long-Press oeffnete versehentlich VLC)
             togglePlay();
             return true;
         }
         if (code == KeyEvent.KEYCODE_DPAD_LEFT) { seekBy(-10000); return true; }
         if (code == KeyEvent.KEYCODE_DPAD_RIGHT) { seekBy(10000); return true; }
+        if (code == KeyEvent.KEYCODE_MEDIA_REWIND) { seekBy(-30000); return true; }
+        if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) { seekBy(30000); return true; }
+        if (code == KeyEvent.KEYCODE_MEDIA_STOP) { stopPlayback(); return true; }
         if (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_VOLUME_UP) { volume(1); return true; }
         if (code == KeyEvent.KEYCODE_DPAD_DOWN || code == KeyEvent.KEYCODE_VOLUME_DOWN) { volume(-1); return true; }
-        if (code == KeyEvent.KEYCODE_BACK && controllerVisible) {
-            controller.setVisibility(View.GONE); controllerVisible = false; return true;
+        if (code == KeyEvent.KEYCODE_BACK) {
+            if (controllerVisible) {
+                controller.setVisibility(View.GONE); controllerVisible = false; return true;
+            }
+            return super.onKeyDown(code, ev); // kein Controller -> Activity beendet sich
         }
         return super.onKeyDown(code, ev);
     }
@@ -408,10 +490,13 @@ public class PlayerActivity extends Activity implements Player.Listener {
     // ---- Player.Listener ----
     @Override public void onPlaybackStateChanged(int state) {
         if (state == Player.STATE_ENDED) { finish(); return; }
-        if (state == Player.STATE_READY) loading.setVisibility(View.GONE);
+        if (state == Player.STATE_READY) {
+            loading.setVisibility(View.GONE);
+            showController(); // Steuerung beim Start zeigen, dann Auto-Hide
+        }
     }
     @Override public void onIsPlayingChanged(boolean isPlaying) {
-        playBtn.setText(isPlaying ? "\u23F8" : "\u25B6");
+        playBtn.setText(isPlaying ? "Pause" : "Play");
     }
     private boolean retriedHls;
     @Override public void onPlayerError(PlaybackException e) {
@@ -420,14 +505,18 @@ public class PlayerActivity extends Activity implements Player.Listener {
             retriedHls = true;
             if (player != null) { player.release(); player = null; }
             loading.setVisibility(View.VISIBLE);
+            pb.setVisibility(View.VISIBLE);
             status.setText("Versuche HLS ...");
             final String u = streamUrl;
             ui.postDelayed(() -> initPlayerHls(u), 300);
             return;
         }
+        // Kein automatisches Springen in externe Player - Fehler sichtbar
+        // machen, User waehlt per EXT-Button oder OK-halten
         loading.setVisibility(View.VISIBLE);
-        status.setText("Player-Fehler - externer Player wird geoeffnet");
-        handOffExternal(); // externer Player als Fallback
+        status.setText("Player-Fehler - EXT oeffnet externen Player");
+        pb.setVisibility(View.GONE);
+        showController();
     }
 
     private void initPlayerHls(String url) {
