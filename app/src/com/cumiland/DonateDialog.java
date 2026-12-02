@@ -22,9 +22,9 @@ import java.net.URLEncoder;
 
 /**
  * Spenden-Dialog: Ko-fi-Link + QR-Code (api.qrserver.com, wie in
- * SysPilot). Erscheint bei JEDEM Start kurz (~6s) und schliesst
- * sich von selbst - nicht stoerend, jederzeit per "Später"/BACK
- * wegklickbar. Auch ueber die Einstellungen oeffnbar.
+ * SysPilot). Erscheint bei JEDEM Start und bleibt bis der Nutzer
+ * es wegklickt ("Später"/BACK) - kein Auto-Dismiss. Auch ueber
+ * die Einstellungen oeffnbar.
  */
 public class DonateDialog {
 
@@ -85,16 +85,12 @@ public class DonateDialog {
 
         loadQr(act, qr);
 
-        AlertDialog dlg = new AlertDialog.Builder(act)
+        new AlertDialog.Builder(act)
                 .setTitle("Cumiland - Unterstuetzen?")
                 .setView(root)
                 .setPositiveButton("Ko-fi oeffnen", (d, w) -> openKofi(act))
                 .setNegativeButton("Spaeter", null)
                 .show();
-        // Bei jedem Start nur kurz zeigen, dann von selbst weg
-        new android.os.Handler(act.getMainLooper()).postDelayed(() -> {
-            try { if (dlg.isShowing()) dlg.dismiss(); } catch (Exception ignored) { }
-        }, 6000);
     }
 
     private static void openKofi(Activity act) {

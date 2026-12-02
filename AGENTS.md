@@ -116,9 +116,9 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
   Fortschritt) + kuratierte/Live-Player- & OVPN-Client-Kataloge
   (TechDoctorUK/DocSquiffy-Quellen).
 - `DonateDialog` — Ko-fi-Spenden-Dialog (ko-fi.com/Habermann76, QR via
-  api.qrserver.com im SysPilot-Stil): bei JEDEM Start nach ~2s, zeigt
-  ~6s und schliesst sich von selbst (Auto-Dismiss-Handler), jederzeit
-  per „Spaeter"/BACK wegklickbar; wiederholbar ueber Einstellungen →
+  api.qrserver.com im SysPilot-Stil): bei JEDEM Start nach ~2s, bleibt
+  bis weggeklickt (kein Auto-Dismiss), per „Spaeter"/BACK schliessbar;
+  wiederholbar ueber Einstellungen →
   „Spenden / Ueber". TV-Falle: ScrollView braucht FESTE Hoehe
   (~36% Screen), sonst wachsen Dialog+Buttons ueber den Screen und
   die Button-Leiste wird abgeschnitten (kam so!).
