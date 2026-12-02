@@ -382,6 +382,30 @@ public class PlayerActivity extends Activity implements Player.Listener {
         return b;
     }
 
+    /**
+     * Fokus im Controller vertikal bewegen: Reihenfolge = Lesereihenfolge
+     * (Play/Pause, Balken, dann die Symbol-Buttons). Wrap-around.
+     */
+    private void ctlNav(int dir) {
+        List<View> items = new ArrayList<>();
+        collectFocusable(controller, items);
+        if (items.isEmpty()) return;
+        View cur = controller.findFocus();
+        int idx = items.indexOf(cur);
+        int next = idx < 0 ? (dir > 0 ? 0 : items.size() - 1)
+                : (idx + dir + items.size()) % items.size();
+        items.get(next).requestFocus();
+    }
+
+    private void collectFocusable(View v, List<View> out) {
+        if (v instanceof ViewGroup) {
+            ViewGroup g = (ViewGroup) v;
+            for (int i = 0; i < g.getChildCount(); i++) collectFocusable(g.getChildAt(i), out);
+        } else if (v.isFocusable() && v.getVisibility() == View.VISIBLE) {
+            out.add(v);
+        }
+    }
+
     private void styleCtl(TextView b) {
         b.setBackgroundColor(0x00000000);
         b.setOnFocusChangeListener((v, has) -> {
@@ -438,6 +462,13 @@ public class PlayerActivity extends Activity implements Player.Listener {
         }
         if (code == KeyEvent.KEYCODE_DPAD_LEFT) { seekBy(-10000); return true; }
         if (code == KeyEvent.KEYCODE_DPAD_RIGHT) { seekBy(10000); return true; }
+        // Hoch/runter im sichtbaren Controller = Fokus durch die
+        // Steuerelemente (Balken + Tasten) bewegen - sonst Lautstaerke
+        if (controllerVisible
+                && (code == KeyEvent.KEYCODE_DPAD_UP || code == KeyEvent.KEYCODE_DPAD_DOWN)) {
+            ctlNav(code == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : -1);
+            return true;
+        }
         if (code == KeyEvent.KEYCODE_MEDIA_REWIND) { seekBy(-30000); return true; }
         if (code == KeyEvent.KEYCODE_MEDIA_FAST_FORWARD) { seekBy(30000); return true; }
         if (code == KeyEvent.KEYCODE_MEDIA_STOP) { stopPlayback(); return true; }
