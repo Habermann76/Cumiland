@@ -13,6 +13,7 @@ import android.os.Looper;
 import android.text.Editable;
 import android.text.TextWatcher;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.WindowManager;
 import android.widget.ArrayAdapter;
@@ -122,6 +123,10 @@ public class MainActivity extends Activity {
 
         EditText search = new EditText(this);
         search.setHint("Suchen ... (OK = alle Sites)");
+        // Single-Line + IME_ACTION_SEARCH: sonst frisst ENTER den
+        // Umbruch statt die globale Suche zu starten (MultiLine-Falle)
+        search.setInputType(android.text.InputType.TYPE_CLASS_TEXT);
+        search.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_SEARCH);
         search.setTextColor(Color.WHITE);
         search.setHintTextColor(Color.GRAY);
         search.setOnFocusChangeListener((v, has) ->
@@ -771,5 +776,11 @@ public class MainActivity extends Activity {
     private boolean isVpnRunning() {
         // Heuristik: Service ist startssticky; Icon-Status reicht fuer MVP
         return vpnRunning;
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent ev) {
+        if (TvCursor.handleKey(this, ev)) return true;
+        return super.dispatchKeyEvent(ev);
     }
 }

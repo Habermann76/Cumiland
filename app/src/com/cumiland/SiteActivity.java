@@ -840,4 +840,10 @@ public class SiteActivity extends Activity {
             } catch (Exception ignored) {}
         }
     }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent ev) {
+        if (TvCursor.handleKey(this, ev)) return true;
+        return super.dispatchKeyEvent(ev);
+    }
 }

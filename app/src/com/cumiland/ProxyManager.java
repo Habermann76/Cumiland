@@ -66,6 +66,23 @@ public class ProxyManager {
     private static final int TEST_PORT = 80;
     private static final String GEO_HOST = "ip-api.com";
 
+    // Age-Gate: viele Sites liefern eine 18+-Zwischenseite; per Cookie
+    // (CookieManager, global) + Accept-Link durchklickbar machen.
+    private static final java.util.regex.Pattern AGE_GATE = java.util.regex.Pattern.compile(
+            "(?i)(i'?m 18|i am 18|over 18|verify your age|confirm your age|are you 18" +
+            "|age verification|adult content only|adults only|volljährig|altersprüfung" +
+            "|18 oder älter|enter if you are)");
+    private static final java.util.regex.Pattern AGE_ACCEPT = java.util.regex.Pattern.compile(
+            "(?i)(enter|verify|confirm|agree|yes|over.?18|i'?m 18|adult|continue|access|" +
+            "bereuen|zustimmen|weiter|ja|einverstanden)");
+
+    static {
+        // Cookies fuer ALLE HttpURLConnections (direkter Pfad) merken -
+        // noetig damit Age-Gate/Session-Cookies ueberleben.
+        try { java.net.CookieHandler.setDefault(new java.net.CookieManager()); }
+        catch (Exception ignored) {}
+    }
+
     private static ProxyManager sInstance;
     private final Context ctx;
     private final ExecutorService pool = Executors.newFixedThreadPool(24);
@@ -551,6 +568,20 @@ public class ProxyManager {
      * den gewaehlten Remote-Proxy. Sonst direkt.
      */
     public String fetchText(String urlStr) throws Exception {
+        String html = fetchTextInner(urlStr);
+        // Age-Gate? Accept-Link suchen, durchklicken, Seite erneut laden
+        if (html != null && AGE_GATE.matcher(html).find()) {
+            String accept = findAgeAccept(html, urlStr);
+            if (accept != null) {
+                try { fetchTextOnce(accept); } catch (Exception ignored) {}
+                String retry = fetchTextInner(urlStr);
+                if (retry != null && !AGE_GATE.matcher(retry).find()) return retry;
+            }
+        }
+        return html;
+    }
+
+    private String fetchTextInner(String urlStr) throws Exception {
         try {
             return fetchTextOnce(urlStr);
         } catch (Exception e) {
@@ -565,6 +596,39 @@ public class ProxyManager {
             } catch (Exception ignored) {}
             throw e;
         }
+    }
+
+    /** Sucht im Age-Gate-HTML den "Ich bin volljaehrig"-Link. */
+    private String findAgeAccept(String html, String pageUrl) {
+        // Anker-Elemente: href + sichtbarer Text zusammen pruefen
+        java.util.regex.Matcher m = java.util.regex.Pattern.compile(
+                "<a\\b[^>]*?href\\s*=\\s*[\"']([^\"']+)[\"'][^>]*>(.*?)</a>",
+                java.util.regex.Pattern.CASE_INSENSITIVE | java.util.regex.Pattern.DOTALL)
+                .matcher(html);
+        String firstMatch = null;
+        while (m.find()) {
+            String href = m.group(1);
+            String text = m.group(2).replaceAll("<[^>]+>", " ").trim();
+            String probe = (href + " " + text);
+            if (!AGE_ACCEPT.matcher(probe).find()) continue;
+            // Relative URLs gegen die Seiten-URL aufloesen
+            try {
+                java.net.URL base = new java.net.URL(pageUrl);
+                String abs;
+                if (href.startsWith("http")) abs = href;
+                else if (href.startsWith("//")) abs = base.getProtocol() + ":" + href;
+                else if (href.startsWith("/")) abs = base.getProtocol() + "://" + base.getHost() + href;
+                else abs = base.getProtocol() + "://" + base.getHost()
+                        + (base.getPath().contains("/")
+                            ? base.getPath().substring(0, base.getPath().lastIndexOf('/') + 1) : "/")
+                        + href;
+                // Grobe Qualitaetswahl: explizite Enter/Verify-Links zuerst
+                if (firstMatch == null) firstMatch = abs;
+                if (java.util.regex.Pattern.compile("(?i)(enter|verify|confirm|i'?m 18|over.?18|agree|yes)")
+                        .matcher(probe).find()) return abs;
+            } catch (Exception ignored) {}
+        }
+        return firstMatch;
     }
 
     private String fetchTextOnce(String urlStr) throws Exception {

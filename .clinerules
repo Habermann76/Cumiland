@@ -1,0 +1,15 @@
+# Cumiland — Regeln für Claude/Cline
+
+**Pflicht vor jeder Arbeit: `AGENTS.md` lesen** — dort stehen Build,
+Deploy, TV-Fallen und Architektur vollständig.
+
+Kurzfassung:
+- Build: `build.ps1` (powershell -NoProfile -ExecutionPolicy Bypass)
+- Deploy: `adb -s 192.168.8.120:5555 install -r Cumiland.apk` +
+  force-stop + `am start -n com.cumiland/.MainActivity`
+- TV ist 32-Bit ARM, ADB bei Schlaf unterbrochen, adb push >300KB
+  unzuverlässig — siehe AGENTS.md „TV-Fallen" für Workarounds.
+- Java-Code, UI-Strings/Kommentare auf Deutsch, kompakt.
+- Nach Änderungen: Build → Install → per uiautomator/logcat verifizieren.
+- AIDL unter `app\src\de\blinkt\openvpn\api\` nicht von Hand editieren
+  (Quelle: offizielle ics-openvpn remoteExample).

@@ -10,6 +10,7 @@ import android.os.Handler;
 import android.os.Looper;
 import android.util.LruCache;
 import android.view.Gravity;
+import android.view.KeyEvent;
 import android.view.View;
 import android.view.ViewGroup;
 import android.widget.Button;
@@ -383,5 +384,11 @@ public class GlobalSearchActivity extends Activity {
         if (f == null) return;
         try (FileOutputStream fos = new FileOutputStream(f)) { bmp.compress(Bitmap.CompressFormat.JPEG, 80, fos); }
         catch (Exception ignored) {}
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent ev) {
+        if (TvCursor.handleKey(this, ev)) return true;
+        return super.dispatchKeyEvent(ev);
     }
 }

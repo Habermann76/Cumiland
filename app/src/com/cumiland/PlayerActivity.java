@@ -1,6 +1,7 @@
 package com.cumiland;
 
 import android.app.Activity;
+import android.app.AlertDialog;
 import android.content.Intent;
 import android.content.pm.PackageManager;
 import android.graphics.Color;
@@ -19,6 +20,9 @@ import android.widget.ProgressBar;
 import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
+
+import java.util.ArrayList;
+import java.util.List;
 
 import androidx.media3.common.MediaItem;
 import androidx.media3.common.MimeTypes;
@@ -56,6 +60,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
     private TextView extBtn;
     private final Handler ui = new Handler(Looper.getMainLooper());
     private Runnable hideCtl;
+    private int depth; // Embed-Rekursion (Player-in-Player) begrenzen
 
     private static final String[] PREF_PLAYERS = {
             "org.videolan.vlc",
@@ -150,18 +155,77 @@ public class PlayerActivity extends Activity implements Player.Listener {
     }
 
     private void resolveAndPlay() {
+        status.setText("Video wird vorbereitet ...");
         new Thread(() -> {
-            String stream = StreamResolver.resolve(pageUrl, pm);
-            runOnUiThread(() -> {
-                if (stream == null) {
-                    fallback("Stream nicht gefunden");
-                    return;
-                }
-                streamUrl = stream;
-                android.util.Log.i("Cumiland", "player stream=" + stream);
-                initPlayer(stream);
-            });
+            StreamResolver.Result r = StreamResolver.resolveAll(pageUrl, pm);
+            runOnUiThread(() -> onResolved(r));
         }, "stream-resolve").start();
+    }
+
+    private void onResolved(StreamResolver.Result r) {
+        // Genau ein direkter Stream -> sofort abspielen
+        if (r.streams.size() == 1 && r.embeds.isEmpty()) {
+            play(r.streams.get(0));
+            return;
+        }
+        // Einziger Embed und keine direkten Streams -> still weiterloesen
+        if (r.streams.isEmpty() && r.embeds.size() == 1 && depth < 2) {
+            depth++;
+            pageUrl = r.embeds.get(0);
+            status.setText("Oeffne Player: " + hostOf(pageUrl));
+            resolveAndPlay();
+            return;
+        }
+        if (!r.streams.isEmpty() || !r.embeds.isEmpty()) {
+            showChooser(r);
+            return;
+        }
+        fallback("Stream nicht gefunden");
+    }
+
+    /** Fernbedienungs-Waehler: direkte Streams + Player-Embeds + WebView. */
+    private void showChooser(StreamResolver.Result r) {
+        List<String> labels = new ArrayList<>();
+        List<String> urls = new ArrayList<>();
+        List<Boolean> isEmbed = new ArrayList<>();
+        for (String u : r.streams) {
+            String kind = u.toLowerCase().contains(".m3u8") ? "HLS" : "MP4";
+            labels.add(kind + "  ·  " + hostOf(u));
+            urls.add(u); isEmbed.add(false);
+        }
+        for (String u : r.embeds) {
+            labels.add("Player  ·  " + hostOf(u));
+            urls.add(u); isEmbed.add(true);
+        }
+        labels.add("Seite im Browser oeffnen");
+        CharSequence[] items = labels.toArray(new CharSequence[0]);
+        new AlertDialog.Builder(this)
+                .setTitle("Videoquelle waehlen")
+                .setItems(items, (d, which) -> {
+                    if (which == urls.size()) { fallback(null); return; }
+                    String u = urls.get(which);
+                    if (isEmbed.get(which)) {
+                        if (depth >= 2) { fallback(null); return; }
+                        depth++;
+                        pageUrl = u;
+                        resolveAndPlay();
+                    } else {
+                        play(u);
+                    }
+                })
+                .setCancelable(false)
+                .show();
+    }
+
+    private static String hostOf(String u) {
+        try { return new java.net.URL(u).getHost(); }
+        catch (Exception e) { return u; }
+    }
+
+    private void play(String url) {
+        streamUrl = url;
+        android.util.Log.i("Cumiland", "player stream=" + url);
+        initPlayer(url);
     }
 
     private String mimeHint;
@@ -322,7 +386,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
     private void fallback(String why) {
         if (fellBack) return;
         fellBack = true;
-        Toast.makeText(this, why + " - oeffne Seite statt Player", Toast.LENGTH_LONG).show();
+        if (why != null) Toast.makeText(this, why + " - oeffne Seite statt Player", Toast.LENGTH_LONG).show();
         Intent i = new Intent(this, WebActivity.class);
         i.putExtra("url", pageUrl);
         i.putExtra("title", title == null ? "" : title);
@@ -383,5 +447,11 @@ public class PlayerActivity extends Activity implements Player.Listener {
         super.onDestroy();
         ui.removeCallbacksAndMessages(null);
         if (player != null) { player.release(); player = null; }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent ev) {
+        if (TvCursor.handleKey(this, ev)) return true;
+        return super.dispatchKeyEvent(ev);
     }
 }

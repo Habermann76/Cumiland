@@ -28,6 +28,13 @@ public class StreamResolver {
             Pattern.CASE_INSENSITIVE);
 
     private static final int MAX_EMBEDS = 3;
+    private static final int MAX_CHOICES = 6;
+
+    /** Alle gefundenen Kandidaten: direkte Medien-URLs + Player-iFrames. */
+    public static class Result {
+        public final List<String> streams = new ArrayList<>(); // sortiert, beste zuerst
+        public final List<String> embeds = new ArrayList<>();  // absolutisierte iFrame-URLs
+    }
 
     /** Gibt die direkt spielbare URL zurueck oder null. */
     public static String resolve(String pageUrl, ProxyManager pm) {
@@ -35,33 +42,80 @@ public class StreamResolver {
         if (isMedia(pageUrl) && looksPlayable(pageUrl)) return pageUrl;
         String html;
         try { html = pm.fetchText(pageUrl); }
-        catch (Exception e) { return null; }
-        if (html == null) return null;
+        catch (Exception e) {
+            android.util.Log.w("Cumiland", "stream-resolve fetch fail: " + e.getMessage());
+            return null;
+        }
+        if (html == null) {
+            android.util.Log.w("Cumiland", "stream-resolve: leere Antwort");
+            return null;
+        }
 
         // 1) Direkt im Seiten-HTML
-        String direct = findMedia(html);
+        String direct = bestOf(collectMedia(html));
         if (direct != null) return direct;
 
         // 2) Player-iFrames (External Hosts bevorzugt)
-        List<String> embeds = iframeSrcs(html);
+        Result r = collect(pageUrl, html);
         int tried = 0;
-        for (String emb : embeds) {
+        for (String emb : r.embeds) {
             if (tried++ >= MAX_EMBEDS) break;
-            if (emb.startsWith("//")) emb = "https:" + emb;
-            if (!emb.toLowerCase().startsWith("http")) continue;
-            // gleiche Domain+iFrames wie /embed/ zaehlen mit
             String eh;
             try { eh = pm.fetchText(emb); } catch (Exception e) { continue; }
             if (eh == null) continue;
-            String m = findMedia(eh);
+            String m = bestOf(collectMedia(eh));
             if (m != null) return absolutize(m, emb);
         }
+        android.util.Log.i("Cumiland", "stream-resolve: kein Stream (embeds=" + r.embeds.size()
+                + ", html=" + html.length() + "b)");
         return null;
     }
 
-    private static String findMedia(String html) {
-        // Alle Kandidaten sammeln und bewerten: Signatur-Token, HQ-Prioritaet,
-        // Kontext-Qualitaet (source/file-Props vor nackten URLs).
+    /**
+     * Variant mit Auswahl: alle direkten Medien-Kandidaten (sortiert) plus
+     * iFrame-Player-URLs. PlayerActivity zeigt daraus einen Fernbedienungs-
+     * Waehler; ohne Treffer ist die Liste leer (-> WebView-Fallback).
+     */
+    public static Result resolveAll(String pageUrl, ProxyManager pm) {
+        Result r = new Result();
+        if (isMedia(pageUrl) && looksPlayable(pageUrl)) {
+            r.streams.add(pageUrl);
+            return r;
+        }
+        String html;
+        try { html = pm.fetchText(pageUrl); }
+        catch (Exception e) {
+            android.util.Log.w("Cumiland", "stream-resolve fetch fail: " + e.getMessage());
+            return r;
+        }
+        if (html == null) {
+            android.util.Log.w("Cumiland", "stream-resolve: leere Antwort");
+            return r;
+        }
+        return collect(pageUrl, html);
+    }
+
+    private static Result collect(String pageUrl, String html) {
+        Result r = new Result();
+        List<String> cands = collectMedia(html);
+        // Dedupe + Top-N
+        java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+        for (String u : cands) {
+            if (seen.add(u)) r.streams.add(u);
+            if (r.streams.size() >= MAX_CHOICES) break;
+        }
+        for (String emb : iframeSrcs(html)) {
+            if (emb.startsWith("//")) emb = "https:" + emb;
+            if (!emb.toLowerCase().startsWith("http")) continue;
+            emb = absolutize(emb, pageUrl);
+            if (emb != null && seen.add(emb)) r.embeds.add(emb);
+            if (r.embeds.size() >= MAX_CHOICES) break;
+        }
+        return r;
+    }
+
+    /** Alle Medien-Kandidaten, sortiert nach Score (beste zuerst). */
+    private static List<String> collectMedia(String html) {
         List<String> cands = new ArrayList<>();
         Matcher sm = SOURCE_SRC.matcher(html);
         while (sm.find()) {
@@ -78,13 +132,13 @@ public class StreamResolver {
             String u = clean(mm.group());
             if (isMedia(u) && looksPlayable(u)) cands.add(u);
         }
-        String best = null;
-        int bestScore = -1;
-        for (String u : cands) {
-            int score = score(u);
-            if (score > bestScore) { bestScore = score; best = u; }
-        }
-        return best;
+        // Score absteigend (stabil: gleiche Scores behalten Fundreihenfolge)
+        cands.sort((a, b) -> Integer.compare(score(b), score(a)));
+        return cands;
+    }
+
+    private static String bestOf(List<String> sorted) {
+        return sorted.isEmpty() ? null : sorted.get(0);
     }
 
     private static int score(String u) {

@@ -165,4 +165,10 @@ public class WebActivity extends Activity {
         }
         super.onDestroy();
     }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent ev) {
+        if (TvCursor.handleKey(this, ev)) return true;
+        return super.dispatchKeyEvent(ev);
+    }
 }
