@@ -78,12 +78,94 @@ public class OpalManager {
     }
 
     public static void setHost(Context c, String host) {
-        sp(c).edit().putString(K_HOST, host == null || host.isEmpty() ? DEF_HOST : host).apply();
+        String h = host == null ? "" : host.trim();
+        if (!h.isEmpty() && !h.startsWith("http://") && !h.startsWith("https://"))
+            h = "http://" + h;
+        sp(c).edit().putString(K_HOST, h.isEmpty() ? DEF_HOST : h).apply();
     }
 
     public static String getHost(Context c) {
         String h = sp(c).getString(K_HOST, DEF_HOST);
         return h == null || h.isEmpty() ? DEF_HOST : h;
+    }
+
+    private String hostCache;
+
+    /**
+     * Effektive Router-Adresse. Explizite Einstellung gewinnt; ohne
+     * Einstellung erst der GL.iNet-Standard (192.168.8.1), dann das
+     * DHCP-Gateway - so funktionieren auch andere GL.iNet-Modelle
+     * (Slate/Flint/Beryl/...) und Router mit angepasster LAN-IP.
+     */
+    private String host() {
+        if (hostCache != null) return hostCache;
+        String h = sp(ctx).getString(K_HOST, "");
+        h = h == null ? "" : h.trim();
+        if (!h.isEmpty()) { hostCache = h; return h; }
+        if (reachable(DEF_HOST)) { hostCache = DEF_HOST; return hostCache; }
+        String gw = gatewayHost();
+        if (gw != null) {
+            String g = "http://" + gw;
+            if (reachable(g)) { hostCache = g; return hostCache; }
+        }
+        hostCache = DEF_HOST;
+        return hostCache;
+    }
+
+    /** Port-80/-443-Socket-Test auf einen base-URL-String. */
+    private static boolean reachable(String base) {
+        java.net.Socket s = null;
+        try {
+            String h = base;
+            int port = 80;
+            if (h.startsWith("https://")) { port = 443; h = h.substring(8); }
+            else if (h.startsWith("http://")) h = h.substring(7);
+            int colon = h.lastIndexOf(':');
+            if (colon > 0 && h.indexOf(':') == colon) {
+                try { port = Integer.parseInt(h.substring(colon + 1)); h = h.substring(0, colon); }
+                catch (Exception ignored) {}
+            }
+            s = new java.net.Socket();
+            s.connect(new java.net.InetSocketAddress(h, port), 1500);
+            return true;
+        } catch (Exception e) {
+            return false;
+        } finally {
+            if (s != null) try { s.close(); } catch (Exception ignored) {}
+        }
+    }
+
+    /** DHCP-Gateway-IP (WiFi DhcpInfo, Fallback: active LinkProperties). */
+    private String gatewayHost() {
+        try {
+            android.net.wifi.WifiManager wm = (android.net.wifi.WifiManager)
+                    ctx.getApplicationContext().getSystemService(Context.WIFI_SERVICE);
+            if (wm != null) {
+                android.net.DhcpInfo dhcp = wm.getDhcpInfo();
+                if (dhcp != null && dhcp.gateway != 0)
+                    return intToIp(dhcp.gateway);
+            }
+        } catch (Exception ignored) {}
+        try {
+            android.net.ConnectivityManager cm = (android.net.ConnectivityManager)
+                    ctx.getSystemService(Context.CONNECTIVITY_SERVICE);
+            android.net.Network n = cm != null ? cm.getActiveNetwork() : null;
+            android.net.LinkProperties lp = n != null ? cm.getLinkProperties(n) : null;
+            if (lp != null) {
+                for (android.net.RouteInfo r : lp.getRoutes()) {
+                    java.net.InetAddress gw = r.getGateway();
+                    if (gw instanceof java.net.Inet4Address
+                            && !gw.isAnyLocalAddress())
+                        return gw.getHostAddress();
+                }
+            }
+        } catch (Exception ignored) {}
+        return null;
+    }
+
+    private static String intToIp(int v) {
+        return ((v >> 0) & 0xFF) + "." + ((v >> 8) & 0xFF) + "."
+                + ((v >> 16) & 0xFF) + "." + ((v >> 24) & 0xFF);
     }
 
     private static SharedPreferences sp(Context c) {
@@ -102,7 +184,7 @@ public class OpalManager {
         body.put("params", params);
         HttpURLConnection c = null;
         try {
-            c = (HttpURLConnection) new URL(getHost(ctx) + "/rpc").openConnection();
+            c = (HttpURLConnection) new URL(host() + "/rpc").openConnection();
             c.setConnectTimeout(6000);
             c.setReadTimeout(15000);
             c.setRequestMethod("POST");
@@ -165,7 +247,7 @@ public class OpalManager {
     private void probe() throws Exception {
         java.net.Socket s = null;
         try {
-            String h = getHost(ctx);
+            String h = host();
             int port = 80;
             if (h.startsWith("https://")) { port = 443; h = h.substring(8); }
             else if (h.startsWith("http://")) h = h.substring(7);

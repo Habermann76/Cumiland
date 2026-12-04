@@ -594,16 +594,57 @@ public class MainActivity extends Activity {
         String[] items = {
                 "Status / Test ...",
                 cfg ? "Passwort ändern ..." : "Passwort setzen ...",
-                "Router-Adresse: " + OpalManager.getHost(this)
+                "Router-Adresse: " + OpalManager.getHost(this),
+                "Was ist Opal? (GL.iNet-Modelle) ...",
+                "Kostenlose VPNs (TCP)? ..."
         };
         new AlertDialog.Builder(this)
                 .setTitle("Opal Router (GL.iNet)")
                 .setItems(items, (d, which) -> {
                     if (which == 0) opalStatus();
                     else if (which == 1) opalPassword();
-                    else opalHost();
+                    else if (which == 2) opalHost();
+                    else if (which == 3) infoOpal();
+                    else infoVpn();
                 })
                 .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    /** Aufklaerung: Opal = GL.iNet-Router, alle Modelle kompatibel. */
+    private void infoOpal() {
+        new AlertDialog.Builder(this)
+                .setTitle("Was ist Opal?")
+                .setMessage("Opal ist ein GL.iNet-Router mit VPN-Firmware "
+                        + "(GL.iNet Opal, aber auch Slate, Flint, Beryl, "
+                        + "Puli u.a. - die Router-API ist identisch).\n\n"
+                        + "noetig: das Router-Admin-Passwort (root - steht "
+                        + "auf dem Aufkleber bzw. in der Router-Weboberflaeche) "
+                        + "und die Router-IP. Standard ist http://192.168.8.1; "
+                        + "hat dein Router eine andere IP, oben unter "
+                        + "'Router-Adresse' eintragen. Ohne gesetzte Adresse "
+                        + "wird sie automatisch am DHCP-Gateway erkannt.\n\n"
+                        + "Der Tunnel laeuft dann netzwerkweit - PC, TV und "
+                        + "Handy gehen ueber denselben Exit.")
+                .setPositiveButton("OK", null)
+                .show();
+    }
+
+    /** Aufklaerung: welche kostenlosen VPNs mit TCP-Support es gibt. */
+    private void infoVpn() {
+        new AlertDialog.Builder(this)
+                .setTitle("Kostenlose TCP-VPNs")
+                .setMessage("Fuer Geo-Blocks ein VPN mit TCP-Protokoll "
+                        + "waehlen (UDP wird in vielen Netzen gedrosselt).\n\n"
+                        + "- ProtonVPN Free: groesstes Free-Netz, "
+                        + "OpenVPN-Profile mit TCP-Servern\n"
+                        + "- hide.me Free: 10 GB/Monat, TCP-Server verfuegbar\n"
+                        + "- Windscribe Free: 10 GB/Monat\n"
+                        + "- VPNGate: oeffentliche TCP-Server, keine "
+                        + "Registrierung - aber unsicher, nur Notfall\n\n"
+                        + "Tipp: in der OpenVPN-App oder als Opal-Exit "
+                        + "immer TCP-Profile waehlen (Namen mit 'tcp').")
+                .setPositiveButton("OK", null)
                 .show();
     }
 
@@ -845,6 +886,7 @@ public class MainActivity extends Activity {
         List<String> names = new ArrayList<>();
         for (de.blinkt.openvpn.api.APIVpnProfile p : ps) names.add(p.mName);
         names.add("Trennen");
+        names.add("VPN-Tipp: kostenlose TCP-VPNs");
         names.add("Abbrechen");
         new AlertDialog.Builder(this)
                 .setTitle("OpenVPN - " + ovpn.getState()
@@ -854,6 +896,8 @@ public class MainActivity extends Activity {
                         ovpnStartProfile(ps.get(which).mUUID, ps.get(which).mName);
                     } else if (which == ps.size()) {
                         ovpn.disconnect();
+                    } else if (which == ps.size() + 1) {
+                        infoVpn();
                     }
                 })
                 .show();
