@@ -515,6 +515,7 @@ public class MainActivity extends Activity {
                 "Opal Router (GL.iNet) ...",
                 "Sprache: " + Translator.langLabel(this),
                 "Suchbegriffe ...",
+                "Sites-Status pruefen ...",
                 "Spenden / Ueber ..."
         };
         new AlertDialog.Builder(this)
@@ -540,7 +541,8 @@ public class MainActivity extends Activity {
                         case 9: opalMenu(); break;
                         case 10: pickLanguage(); break;
                         case 11: editSearchTerms(); break;
-                        case 12: DonateDialog.show(this); break;
+                        case 12: checkSiteStatuses(); break;
+                        case 13: DonateDialog.show(this); break;
                     }
                 })
                 .show();
@@ -855,6 +857,33 @@ public class MainActivity extends Activity {
     }
 
     /** OpenVPN-Steuerung ueber die Remote-API von "OpenVPN for Android". */
+    /** Alle Sites live anpingen (up/down/geo/login) und Status neu lernen. */
+    private void checkSiteStatuses() {
+        final List<Site> targets = new ArrayList<>();
+        for (Site s : all) if (s.id != null && !s.id.startsWith("favsite|")) targets.add(s);
+        if (targets.isEmpty()) { Toast.makeText(this, "Keine Sites", Toast.LENGTH_SHORT).show(); return; }
+        Toast.makeText(this, "Pruefe " + targets.size() + " Sites ...", Toast.LENGTH_SHORT).show();
+        SiteStatusCheck.run(this, targets, new SiteStatusCheck.Callback() {
+            @Override public void onProgress(int done, int total) {
+                ui.post(() -> {
+                    if (statusView != null)
+                        statusView.setText("Site-Check: " + done + "/" + total);
+                });
+            }
+            @Override public void onDone(int checked, int ok, int geo, int down, int login, int leer) {
+                ui.post(() -> {
+                    if (statusView != null) refreshStatus();
+                    Toast.makeText(MainActivity.this,
+                            "Check fertig: " + checked + " Sites - ok:" + ok
+                                    + " geo:" + geo + " down:" + down
+                                    + " login:" + login + " leer:" + leer,
+                            Toast.LENGTH_LONG).show();
+                    applyFilter(lastQuery);
+                });
+            }
+        });
+    }
+
     private void ovpnMenu() {
         if (ovpn == null) {
             ovpn = new OvpnManager(this, new OvpnManager.Listener() {
