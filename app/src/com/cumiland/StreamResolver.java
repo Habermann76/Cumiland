@@ -92,7 +92,31 @@ public class StreamResolver {
             android.util.Log.w("Cumiland", "stream-resolve: leere Antwort");
             return r;
         }
-        return collect(pageUrl, html);
+        r = collect(pageUrl, html);
+        // Player-Embeds vorab aufloesen: statt nackter "Player · host"-
+        // Links im Wyhler echte Streams mit Aufloesung zeigen. Nur was
+        // nicht aufloest, bleibt als Player-Link (max 3).
+        if (!r.embeds.isEmpty()) {
+            List<String> kept = new ArrayList<>();
+            int tried = 0;
+            for (String emb : r.embeds) {
+                if (tried++ >= MAX_EMBEDS) { kept.add(emb); continue; }
+                String eh = null;
+                try { eh = pm.fetchText(emb); } catch (Exception ignored) {}
+                String m = eh == null ? null : bestOf(collectMedia(eh));
+                if (m != null) {
+                    m = absolutize(m, emb);
+                    if (m != null && !r.streams.contains(m)) r.streams.add(m);
+                } else {
+                    kept.add(emb);
+                }
+            }
+            r.embeds.clear();
+            for (int i = 0; i < kept.size() && i < MAX_EMBEDS; i++) r.embeds.add(kept.get(i));
+        }
+        // Streams global nach Score sortieren (Merge aus Seite + Embeds)
+        r.streams.sort((a, b) -> Integer.compare(score(b), score(a)));
+        return r;
     }
 
     private static Result collect(String pageUrl, String html) {
