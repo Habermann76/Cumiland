@@ -298,10 +298,26 @@ public class PlayerActivity extends Activity implements Player.Listener {
     }
 
     private String mimeHint;
-    private void initPlayer(String url) {
-        DefaultHttpDataSource.Factory dsf = new DefaultHttpDataSource.Factory()
+
+    /** HTTP-Quelle mit Browser-UA + Referer der Video-Seite - viele
+     *  CDN-Hoster blocken Requests ohne passendes Referer (Hotlink-
+     *  Schutz) -> "Video laedt nicht", obwohl die URL stimmt. */
+    private DefaultHttpDataSource.Factory httpDs() {
+        java.util.Map<String, String> hdrs = new java.util.HashMap<>();
+        try {
+            if (pageUrl != null && pageUrl.startsWith("http")) {
+                java.net.URL b = new java.net.URL(pageUrl);
+                hdrs.put("Referer", b.getProtocol() + "://" + b.getHost() + "/");
+            }
+        } catch (Exception ignored) {}
+        DefaultHttpDataSource.Factory f = new DefaultHttpDataSource.Factory()
                 .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-        DefaultMediaSourceFactory msf = new DefaultMediaSourceFactory(dsf);
+        if (!hdrs.isEmpty()) f.setDefaultRequestProperties(hdrs);
+        return f;
+    }
+
+    private void initPlayer(String url) {
+        DefaultMediaSourceFactory msf = new DefaultMediaSourceFactory(httpDs());
         MediaItem.Builder mb = new MediaItem.Builder().setUri(url);
         String lower = url.toLowerCase();
         if (lower.contains(".m3u8")) mb.setMimeType(MimeTypes.APPLICATION_M3U8);
@@ -569,6 +585,13 @@ public class PlayerActivity extends Activity implements Player.Listener {
             ui.postDelayed(() -> initPlayerHls(u), 300);
             return;
         }
+        // HTTP-Fehler (403/404/410): ExoPlayer kommt nicht weiter -
+        // sofort in die WebView-Seite springen, dort spielt der
+        // Browser-Player meist trotzdem ab (Cookies/JS/Referer stimmen)
+        if (e.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
+            fallback("Stream blockiert (HTTP)");
+            return;
+        }
         // Kein automatisches Springen in externe Player - Fehler sichtbar
         // machen, User waehlt per EXT-Button oder OK-halten
         loading.setVisibility(View.VISIBLE);
@@ -578,9 +601,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
     }
 
     private void initPlayerHls(String url) {
-        DefaultHttpDataSource.Factory dsf = new DefaultHttpDataSource.Factory()
-                .setUserAgent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
-        DefaultMediaSourceFactory msf = new DefaultMediaSourceFactory(dsf);
+        DefaultMediaSourceFactory msf = new DefaultMediaSourceFactory(httpDs());
         MediaItem mb = new MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build();
         player = newPlayer();
         player.addListener(this);
