@@ -5,6 +5,8 @@ import java.util.List;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
+import org.json.JSONObject;
+
 /**
  * Loest die direkte Video-URL auf:
  * 1) Video-Seite -> direkte Medien-URLs (mp4/m3u8) im HTML
@@ -30,6 +32,14 @@ public class StreamResolver {
     private static final int MAX_EMBEDS = 3;
     private static final int MAX_CHOICES = 6;
 
+    // Eporner: Player holt signierte CDN-Quellen ueber /xhr/video/<vid>;
+    // der hash im HTML (32 Hex) wird in 4x8er-Stuecke base16->base36
+    // gewandelt (Algorithmus aus vjs858.js)
+    private static final Pattern EP_VID_URL = Pattern.compile("/video-([A-Za-z0-9]{6,})/");
+    private static final Pattern EP_VID_CFG = Pattern.compile("EP\\.video\\.player\\.vid\\s*=\\s*'([^']+)'");
+    private static final Pattern EP_HASH_CFG = Pattern.compile("EP\\.video\\.player\\.hash\\s*=\\s*'([0-9a-fA-F]{32})'");
+    private static final Pattern RES_P = Pattern.compile("(\\d{3,4})p");
+
     /** Alle gefundenen Kandidaten: direkte Medien-URLs + Player-iFrames. */
     public static class Result {
         public final List<String> streams = new ArrayList<>(); // sortiert, beste zuerst
@@ -52,6 +62,10 @@ public class StreamResolver {
         }
 
         // 1) Direkt im Seiten-HTML
+        if (isEporner(pageUrl)) {
+            List<String> ep = epornerStreams(pageUrl, html, pm);
+            if (!ep.isEmpty()) return ep.get(0);
+        }
         String direct = bestOf(collectMedia(html));
         if (direct != null) return direct;
 
@@ -116,6 +130,19 @@ public class StreamResolver {
         }
         // Streams global nach Score sortieren (Merge aus Seite + Embeds)
         r.streams.sort((a, b) -> Integer.compare(score(b), score(a)));
+        // Eporner: die /xhr/video/-Quellen sind autoritativ (signierte
+        // CDN-URLs je Aufloesung) - voran stellen, toten gvideo-Altlink
+        // (403) entfernen
+        if (isEporner(pageUrl)) {
+            List<String> ep = epornerStreams(pageUrl, html, pm);
+            if (!ep.isEmpty()) {
+                List<String> merged = new ArrayList<>(ep);
+                for (String u : r.streams)
+                    if (!u.contains("gvideo.eporner.com") && !merged.contains(u)) merged.add(u);
+                r.streams.clear();
+                r.streams.addAll(merged);
+            }
+        }
         return r;
     }
 
@@ -205,6 +232,80 @@ public class StreamResolver {
         // das videoplayback als einzige "source" liefert)
         if (path.matches("(?i).*/[^/]*(error[-_ ]?(video|file|media|stream)|404|missing|placeholder|not[-_ ]?available|blank)[^/]*\\.(mp4|webm|m3u8)$")) return false;
         return true;
+    }
+
+    private static boolean isEporner(String u) {
+        try {
+            return new java.net.URL(u).getHost().toLowerCase().endsWith("eporner.com");
+        } catch (Exception e) { return false; }
+    }
+
+    /** Eporner-Video-Quellen aus der /xhr/video/-API (Signaturen sind
+     *  IP-gebunden -> muss vom Geraet selbst geholt werden). */
+    private static List<String> epornerStreams(String pageUrl, String html, ProxyManager pm) {
+        List<String> out = new ArrayList<>();
+        String vid = null;
+        Matcher vm = EP_VID_URL.matcher(pageUrl);
+        if (vm.find()) vid = vm.group(1);
+        if (vid == null) {
+            Matcher cm = EP_VID_CFG.matcher(html);
+            if (cm.find()) vid = cm.group(1);
+        }
+        Matcher hm = EP_HASH_CFG.matcher(html);
+        if (vid == null || !hm.find()) return out;
+        String hash = epHashToBase36(hm.group(1));
+        String xhr = "https://www.eporner.com/xhr/video/" + vid
+                + "?hash=" + hash + "&domain=www.eporner.com&pixelRatio=1"
+                + "&playerWidth=0&playerHeight=0&fallback=false&embed=false"
+                + "&supportedFormats=hls,dash,h265,vp9,av1,mp4&_=" + System.currentTimeMillis();
+        String body;
+        try { body = pm.fetchText(xhr); }
+        catch (Exception e) { return out; }
+        if (body == null) return out;
+        try {
+            JSONObject j = new JSONObject(body);
+            JSONObject sources = j.optJSONObject("sources");
+            if (sources == null) return out;
+            JSONObject mp4 = sources.optJSONObject("mp4");
+            if (mp4 != null) {
+                java.util.Iterator<String> it = mp4.keys();
+                while (it.hasNext()) {
+                    JSONObject q = mp4.optJSONObject(it.next());
+                    if (q == null) continue;
+                    String u = q.optString("src", null);
+                    if (u != null && u.startsWith("http")) out.add(u);
+                }
+                // Aufloesung absteigend (JSON-Key-Reihenfolge ist nicht
+                // garantiert): -1080p.mp4 / 720p im Pfad/Label
+                out.sort((a, b) -> Integer.compare(resP(b), resP(a)));
+            }
+            JSONObject hls = sources.optJSONObject("hls");
+            JSONObject auto = hls == null ? null : hls.optJSONObject("auto");
+            if (auto != null) {
+                String u = auto.optString("src", null);
+                if (u != null) out.add(u);
+                String f = auto.optString("srcFallback", null);
+                if (f != null) out.add(f);
+            }
+        } catch (Exception ignored) {}
+        return out;
+    }
+
+    private static int resP(String u) {
+        Matcher m = RES_P.matcher(u == null ? "" : u);
+        return m.find() ? Integer.parseInt(m.group(1)) : 0;
+    }
+
+    /** 32-stelliger Hex-Hash -> 4 Bloecke a 8 Hex -> je base36
+     *  (Javascript: parseInt(substring,16).toString(36)). */
+    private static String epHashToBase36(String hex) {
+        StringBuilder sb = new StringBuilder(40);
+        for (int i = 0; i + 8 <= hex.length(); i += 8) {
+            try {
+                sb.append(Long.toString(Long.parseLong(hex.substring(i, i + 8), 16), 36));
+            } catch (Exception e) { return ""; }
+        }
+        return sb.toString();
     }
 
     private static String clean(String u) {
