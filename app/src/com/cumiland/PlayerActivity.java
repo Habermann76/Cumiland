@@ -585,11 +585,16 @@ public class PlayerActivity extends Activity implements Player.Listener {
             ui.postDelayed(() -> initPlayerHls(u), 300);
             return;
         }
-        // HTTP-Fehler (403/404/410): ExoPlayer kommt nicht weiter -
-        // sofort in die WebView-Seite springen, dort spielt der
-        // Browser-Player meist trotzdem ab (Cookies/JS/Referer stimmen)
-        if (e.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS) {
-            fallback("Stream blockiert (HTTP)");
+        // HTTP-Fehler (403/404/410) + Netzwerk-Fehler (DNS tot,
+        // Timeout, falscher Content-Type): ExoPlayer kommt nicht
+        // weiter - sofort in die WebView-Seite springen, dort spielt
+        // der Browser-Player meist trotzdem ab (Cookies/JS/Referer)
+        if (e.errorCode == PlaybackException.ERROR_CODE_IO_BAD_HTTP_STATUS
+                || e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_FAILED
+                || e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
+                || e.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE
+                || e.errorCode == PlaybackException.ERROR_CODE_TIMEOUT) {
+            fallback("Stream nicht erreichbar");
             return;
         }
         // Kein automatisches Springen in externe Player - Fehler sichtbar

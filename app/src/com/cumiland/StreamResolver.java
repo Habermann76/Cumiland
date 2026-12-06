@@ -201,6 +201,9 @@ public class StreamResolver {
         // trailer NUR als Dateiname filtern - /trailer/ als Encode-Ordner
         // (flixcdn/AWM-Netz) ist das Hauptvideo, nicht der Trailer
         if (path.matches("(?i).*/(thumbs?|preview|sprite|poster|teaser|sample|highlight|gif)s?/.*")) return false;
+        // Fehler-/Platzhalter-Videos (z.B. beemtube error-video.mp4,
+        // das videoplayback als einzige "source" liefert)
+        if (path.matches("(?i).*/[^/]*(error[-_ ]?(video|file|media|stream)|404|missing|placeholder|not[-_ ]?available|blank)[^/]*\\.(mp4|webm|m3u8)$")) return false;
         return true;
     }
 
