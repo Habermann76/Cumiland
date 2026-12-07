@@ -205,6 +205,10 @@ public class GlobalSearchActivity extends Activity {
             for (int i = 0; i < arr.length(); i++) {
                 org.json.JSONObject o = arr.getJSONObject(i);
                 String u = o.optString("url", "");
+                // s69site-Wrapper sind dieselbe Search69-API wie der
+                // normale Search69-Eintrag - 275 zusaetzliche API-
+                // Suchaufrufe wuerden den Index fluten, also ueberspringen
+                if (u.contains("s69site=")) continue;
                 if (u.startsWith("http")) out.add(new Site(o.optString("id"), o.optString("title", u), u, o.optString("region", "")));
             }
         } catch (Exception ignored) {}

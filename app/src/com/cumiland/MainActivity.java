@@ -860,7 +860,10 @@ public class MainActivity extends Activity {
     /** Alle Sites live anpingen (up/down/geo/login) und Status neu lernen. */
     private void checkSiteStatuses() {
         final List<Site> targets = new ArrayList<>();
-        for (Site s : all) if (s.id != null && !s.id.startsWith("favsite|")) targets.add(s);
+        // s69site-Wrapper ueberspringen: alle zeigen auf 69search.com,
+        // 275 identische Pings waeren reine Last ohne Erkenntnisgewinn
+        for (Site s : all) if (s.id != null && !s.id.startsWith("favsite|")
+                && !s.url.contains("s69site=")) targets.add(s);
         if (targets.isEmpty()) { Toast.makeText(this, "Keine Sites", Toast.LENGTH_SHORT).show(); return; }
         Toast.makeText(this, "Pruefe " + targets.size() + " Sites ...", Toast.LENGTH_SHORT).show();
         SiteStatusCheck.run(this, targets, new SiteStatusCheck.Callback() {
