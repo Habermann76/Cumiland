@@ -41,11 +41,14 @@ public class WebActivity extends Activity {
             if (web == null) return;
             // Cookie-/Age-Wall in den ersten ~60s automatisch
             // akzeptieren (Maus-Klick scheitert oft an
-            // pointer-events:none-Bannern)
+            // pointer-events:none-Bannern); Adblock-Wall laeuft
+            // durchgaengig (PopMagic & Co. zeigen sie verzoegert)
             if (System.currentTimeMillis() - pageFinishedAt < 60000) {
                 web.evaluateJavascript(
                         "(window.__cumilandCookies?window.__cumilandCookies():null)", null);
             }
+            web.evaluateJavascript(
+                    "(window.__cumilandAdblock?window.__cumilandAdblock():null)", null);
             web.evaluateJavascript(
                     "(window.__cumilandMedia?window.__cumilandMedia():'[]')",
                     val -> {
@@ -244,6 +247,20 @@ public class WebActivity extends Activity {
                 + "if(t.length<3||t.length>70)continue;"
                 + "if(rej.test(t))continue;"
                 + "if(acc.test(t)){try{e.click();return 'clicked:'+t.slice(0,40)}catch(err){}}}"
+                + "return ''};"
+                // Anti-Adblock-Wall ("Ad Blocker Detected" von PopMagic &
+                // Co.): Klickt den "I have Disabled"-Button weg - die Seite
+                // kann nicht pruefen ob Ads wirklich laufen, da wir sie
+                // eh blocken; der Button ist reine PsyOp.
+                + "window.__cumilandAdblock=function(){"
+                + "var els=document.querySelectorAll('button,a,[role=button],input[type=button],input[type=submit]');"
+                + "for(var i=0;i<els.length;i++){var e=els[i];"
+                + "var t=((e.textContent||e.value||e.getAttribute('aria-label')||'')+'').replace(/\\s+/g,' ').trim();"
+                + "if(t.length<3||t.length>90)continue;"
+                + "if(!/ad ?block/i.test(t))continue;"
+                + "if(/register|sign ?up|subscribe|upgrade|buy|premium|create/i.test(t))continue;"
+                + "if(!/disabled|continue|close|dismiss|off|proceed|ok|yes|done/i.test(t))continue;"
+                + "try{e.click();return 'adb:'+t.slice(0,40)}catch(err){}}"
                 + "return ''};"
                 + "window.__cumilandMedia=function(){"
                 + "var out=[];"

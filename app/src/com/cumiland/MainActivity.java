@@ -560,6 +560,7 @@ public class MainActivity extends Activity {
                 "Proxies neu laden",
                 "Eigene Proxies ...",
                 "Externer Player ...",
+                "Video-Player: " + videoPlayerLabel(),
                 "Sites-URL ...",
                 "OpenVPN (Geo-Block) ...",
                 "Auto-Modus: " + AutoGeo.modeLabel(AutoGeo.getMode(this)),
@@ -586,15 +587,16 @@ public class MainActivity extends Activity {
                             break;
                         case 3: editProxies(); break;
                         case 4: pickExternalPlayer(); break;
-                        case 5: editSitesUrl(); break;
-                        case 6: ovpnMenu(); break;
-                        case 7: pickAutoMode(); break;
-                        case 8: pickAutoCountry(); break;
-                        case 9: opalMenu(); break;
-                        case 10: pickLanguage(); break;
-                        case 11: editSearchTerms(); break;
-                        case 12: checkSiteStatuses(); break;
-                        case 13: DonateDialog.show(this); break;
+                        case 5: pickVideoPlayer(); break;
+                        case 6: editSitesUrl(); break;
+                        case 7: ovpnMenu(); break;
+                        case 8: pickAutoMode(); break;
+                        case 9: pickAutoCountry(); break;
+                        case 10: opalMenu(); break;
+                        case 11: pickLanguage(); break;
+                        case 12: editSearchTerms(); break;
+                        case 13: checkSiteStatuses(); break;
+                        case 14: DonateDialog.show(this); break;
                     }
                 })
                 .show();
@@ -615,6 +617,35 @@ public class MainActivity extends Activity {
                     d.dismiss();
                     AutoGeo.setMode(this, modes[which]);
                     Toast.makeText(this, "Auto-Modus: " + labels[which], Toast.LENGTH_SHORT).show();
+                    showSettings();
+                })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
+    /** Video-Player-Modus: ExoPlayer / WebView-Browser / pro Video fragen. */
+    private String videoPlayerLabel() {
+        String m = UserStore.getVideoPlayerMode(this);
+        if (UserStore.VP_WEB.equals(m)) return "WebView-Browser";
+        if (UserStore.VP_ASK.equals(m)) return "Fragen";
+        return "ExoPlayer";
+    }
+
+    private void pickVideoPlayer() {
+        String[] modes = {UserStore.VP_EXO, UserStore.VP_WEB, UserStore.VP_ASK};
+        String[] labels = {"ExoPlayer (direkt, werbefrei, eigene Steuerung)",
+                "WebView-Browser (komplette Seite, Player der Site)",
+                "Fragen (bei jedem Video waehlen)"};
+        String cur = UserStore.getVideoPlayerMode(this);
+        int sel = 0;
+        for (int i = 0; i < modes.length; i++) if (modes[i].equals(cur)) sel = i;
+        new AlertDialog.Builder(this)
+                .setTitle("Video-Player")
+                .setSingleChoiceItems(labels, sel, (d, which) -> {
+                    d.dismiss();
+                    UserStore.setVideoPlayerMode(this, modes[which]);
+                    Toast.makeText(this, "Player: " + labels[which].split(" ")[0],
+                            Toast.LENGTH_SHORT).show();
                     showSettings();
                 })
                 .setNegativeButton("Abbrechen", null)

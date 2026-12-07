@@ -930,8 +930,31 @@ public class SiteActivity extends Activity {
         startActivity(i);
     }
 
-    /** Video antippen: erst direkter Player (werbefrei), Fallback = WebView-Seite. */
+    /** Video antippen: Player-Modus beachten (Einstellungen).
+     *  exo = ExoPlayer direkt, web = WebView-Browser, ask = Dialog. */
     private void openVideo(String url, String title) {
+        String mode = UserStore.getVideoPlayerMode(this);
+        if (UserStore.VP_WEB.equals(mode)) { openWeb(url, title); return; }
+        if (UserStore.VP_ASK.equals(mode)) {
+            new AlertDialog.Builder(this)
+                    .setTitle("Player waehlen")
+                    .setItems(new String[]{
+                            "ExoPlayer (direkt, werbefrei)",
+                            "WebView-Browser (Seite + Player)",
+                            "Immer WebView-Browser"}, (d, w) -> {
+                        if (w == 0) startPlayer(url, title);
+                        else {
+                            if (w == 2) UserStore.setVideoPlayerMode(this, UserStore.VP_WEB);
+                            openWeb(url, title);
+                        }
+                    })
+                    .show();
+            return;
+        }
+        startPlayer(url, title);
+    }
+
+    private void startPlayer(String url, String title) {
         Intent i = new Intent(this, PlayerActivity.class);
         i.putExtra("url", url);
         i.putExtra("title", title == null ? "" : title);
@@ -1059,11 +1082,12 @@ public class SiteActivity extends Activity {
 
         private View videoView(int pos, View convert) {
             LinearLayout cell;
-            ImageView iv;
+            ImageView iv = null;
             TextView tt;
             if (convert != null && convert.getTag() != null) {
                 cell = (LinearLayout) convert;
-                iv = (ImageView) cell.getChildAt(0);
+                View h0 = cell.getChildAt(0);
+                if (h0 instanceof ImageView) iv = (ImageView) h0;
                 tt = (TextView) cell.getChildAt(1);
             } else {
                 cell = new LinearLayout(SiteActivity.this);
@@ -1085,6 +1109,7 @@ public class SiteActivity extends Activity {
                 cell.setTag(iv); // Merker: iv-Referenz fuer async-Check
             }
             if (pos == videos.size() && nextUrl != null) {
+                iv = ensureThumbImage(cell);
                 iv.setImageDrawable(null);
                 iv.setBackgroundColor(C_BTN);
                 tt.setText("  Weiter laden ...  ");
@@ -1099,13 +1124,26 @@ public class SiteActivity extends Activity {
             tt.setText(v.title);
             tt.setTextColor(C_TEXT);
             cell.setContentDescription("VIDEO: " + (v.title == null ? "" : v.title));
-            iv.setTag(v.thumbUrl);
-            Bitmap cached = v.thumbUrl == null ? null : MEM_CACHE.get(v.thumbUrl);
-            if (cached != null) {
-                iv.setImageBitmap(cached);
+            if (AvifThumbs.isAvifHost(v.thumbUrl)) {
+                // AVIF-CDN (z.B. cdn1.44sex.com): kein Decoder auf dem
+                // Geraet -> Mini-WebView rendert das Bild direkt
+                android.webkit.WebView w = ensureThumbWebView(cell);
+                if (!v.thumbUrl.equals(w.getTag())) {
+                    w.setTag(v.thumbUrl);
+                    w.loadUrl(v.thumbUrl);
+                }
             } else {
-                iv.setImageDrawable(null);
-                loadThumb(iv, v.thumbUrl, siteUrl);
+                iv = ensureThumbImage(cell);
+                iv.setTag(v.thumbUrl);
+                Bitmap cached = v.thumbUrl == null ? null : MEM_CACHE.get(v.thumbUrl);
+                if (cached != null) {
+                    iv.setImageBitmap(cached);
+                } else {
+                    iv.setImageDrawable(null);
+                    if (v.thumbUrl == null || v.thumbUrl.isEmpty())
+                        android.util.Log.w("Cumiland", "thumb leer: " + v.title);
+                    loadThumb(cell, iv, v.thumbUrl, siteUrl);
+                }
             }
             final String vtitle = v.title;
             cell.setOnFocusChangeListener((vw, has) -> {
@@ -1115,7 +1153,44 @@ public class SiteActivity extends Activity {
             return cell;
         }
 
-        private void loadThumb(final ImageView iv, final String url, final String referer) {
+        private int thumbH() {
+            return (int) (150 * getResources().getDisplayMetrics().density);
+        }
+
+        /** Zelle hat garantiert einen ImageView als Kind 0 (baut ggf. um). */
+        private ImageView ensureThumbImage(LinearLayout cell) {
+            View h0 = cell.getChildAt(0);
+            if (h0 instanceof ImageView) return (ImageView) h0;
+            android.webkit.WebView w = (android.webkit.WebView) h0;
+            w.stopLoading();
+            w.loadUrl("about:blank");
+            cell.removeViewAt(0);
+            ImageView iv = new ImageView(SiteActivity.this);
+            iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+            iv.setBackgroundColor(C_PANEL);
+            cell.addView(iv, 0, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, thumbH()));
+            return iv;
+        }
+
+        /** Zelle hat garantiert eine Mini-WebView als Kind 0 (AVIF-Thumbnails). */
+        private android.webkit.WebView ensureThumbWebView(LinearLayout cell) {
+            View h0 = cell.getChildAt(0);
+            if (h0 instanceof android.webkit.WebView) return (android.webkit.WebView) h0;
+            cell.removeViewAt(0);
+            android.webkit.WebView w = new android.webkit.WebView(SiteActivity.this);
+            w.setBackgroundColor(C_PANEL);
+            android.webkit.WebSettings ws = w.getSettings();
+            ws.setJavaScriptEnabled(false);
+            ws.setMediaPlaybackRequiresUserGesture(true);
+            w.setScrollContainer(false);
+            cell.addView(w, 0, new LinearLayout.LayoutParams(
+                    LinearLayout.LayoutParams.MATCH_PARENT, thumbH()));
+            return w;
+        }
+
+        private void loadThumb(final LinearLayout cell, final ImageView iv,
+                               final String url, final String referer) {
             if (url == null || url.isEmpty()) return;
             final String key = url;
             IMG_POOL.execute(() -> {
@@ -1130,6 +1205,17 @@ public class SiteActivity extends Activity {
                     if (bmp != null) {
                         MEM_CACHE.put(key, bmp);
                         diskPut(key, bmp);
+                    } else if (AvifThumbs.isAvifHost(key)) {
+                        // Host erst jetzt als AVIF erkannt -> Zelle auf
+                        // Mini-WebView umstellen (nur wenn nicht recycelt)
+                        ui.post(() -> {
+                            if (cell.getChildAt(0) == iv) {
+                                android.webkit.WebView w = ensureThumbWebView(cell);
+                                w.setTag(key);
+                                w.loadUrl(key);
+                            }
+                        });
+                        return;
                     } else {
                         android.util.Log.w("Cumiland", "thumb fail: " + key);
                     }
@@ -1145,21 +1231,43 @@ public class SiteActivity extends Activity {
 
         /** Ein Thumbnail-Download (null Referer = kein Header). */
         private Bitmap fetchThumb(String url, String referer) {
+            java.net.HttpURLConnection c = null;
             try {
                 URL u = new URL(url);
-                java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
-                c.setConnectTimeout(8000);
-                c.setReadTimeout(10000);
+                c = (java.net.HttpURLConnection) u.openConnection();
+                // Hohe Latenz im Freifunk (~400ms RTT) -> grosszuegige
+                // Timeouts, sonst stirbt TLS/Transfer vor dem ersten Byte
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(30000);
                 c.setInstanceFollowRedirects(true);
                 c.setRequestProperty("User-Agent",
                         "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+                c.setRequestProperty("Accept", "image/avif,image/webp,image/*,*/*;q=0.8");
                 if (referer != null) c.setRequestProperty("Referer", referer);
                 InputStream in = c.getInputStream();
-                Bitmap bmp = BitmapFactory.decodeStream(in);
+                byte[] data = readAllBytes(in);
                 in.close();
-                c.disconnect();
+                // AVIF unter .jpg-Endung: Host merken,_decode sinnlos
+                if (AvifThumbs.markIfAvif(url, data)) return null;
+                Bitmap bmp = BitmapFactory.decodeStream(new java.io.ByteArrayInputStream(data));
+                // CDN liefert teils AVIF (ftypavif) unter .jpg-Endung -
+                // BitmapFactory kann das nicht, ImageDecoder schon
+                if (bmp == null && android.os.Build.VERSION.SDK_INT >= 28) {
+                    try {
+                        bmp = android.graphics.ImageDecoder.decodeBitmap(
+                                android.graphics.ImageDecoder.createSource(data),
+                                (dec, info, src) -> dec.setAllocator(
+                                        android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE));
+                    } catch (Exception ignored) {}
+                }
+                if (bmp == null)
+                    android.util.Log.w("Cumiland", "thumb decode-null: " + url);
                 return bmp;
-            } catch (Exception e) { return null; }
+            } catch (Exception e) {
+                android.util.Log.w("Cumiland", "thumb ex (" + e.getClass().getSimpleName()
+                        + " " + e.getMessage() + "): " + url);
+                return null;
+            } finally { if (c != null) c.disconnect(); }
         }
 
         // Disk-Cache: filesDir/imgcache/<md5>
@@ -1173,6 +1281,14 @@ public class SiteActivity extends Activity {
                 dir.mkdirs();
                 return new File(dir, sb.toString() + ".jpg");
             } catch (Exception e) { return null; }
+        }
+
+        private byte[] readAllBytes(InputStream in) throws Exception {
+            java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+            byte[] buf = new byte[16384];
+            int n;
+            while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
+            return bos.toByteArray();
         }
 
         private Bitmap diskGet(String key) {

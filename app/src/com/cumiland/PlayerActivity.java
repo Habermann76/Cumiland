@@ -158,7 +158,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
         seekRow.addView(timeTxt);
         controller.addView(seekRow);
 
-        // Zeile 2: Symbol-Transport (quer) - Symbole statt Schrift
+        // Zeile 2: Transport pur (Spulen/Stopp) - uebersichtlich gruppiert
         LinearLayout btnRow = new LinearLayout(this);
         btnRow.setOrientation(LinearLayout.HORIZONTAL);
         btnRow.setGravity(Gravity.CENTER);
@@ -168,9 +168,6 @@ public class PlayerActivity extends Activity implements Player.Listener {
         btnRow.addView(symBtn("\u25A0", this::stopPlayback));   // ■ Stopp
         btnRow.addView(symBtn("\u25B6\u25B6", () -> seekBy(10000)));  // ▶▶ +10s
         btnRow.addView(symBtn("\u23E9", () -> seekBy(30000)));  // ⏩ +30s
-        btnRow.addView(symBtn("\u21D7", this::handOffExternal)); // ↗ externer Player
-        btnRow.addView(symBtn("\u2630", this::reopenChooser));   // ☰ Videoquelle
-        btnRow.addView(symBtn("\u2715", this::finish));          // ✕ Schliessen
         for (int i = 0; i < btnRow.getChildCount(); i++) {
             View ch = btnRow.getChildAt(i);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(bw,
@@ -180,16 +177,20 @@ public class PlayerActivity extends Activity implements Player.Listener {
         }
         controller.addView(btnRow);
 
-        // Zeile 3: Aktionen - Like, Teilen, Playlist, Download
+        // Zeile 3: Aktionen - pers. (Like/Playlist), teilen/haben
+        // (Share/Download), App (extern/Quelle), Schliessen
         LinearLayout actRow = new LinearLayout(this);
         actRow.setOrientation(LinearLayout.HORIZONTAL);
         actRow.setGravity(Gravity.CENTER);
-        likeBtn = symBtn("\u2661", this::toggleLike);   // ♡
+        likeBtn = symBtn("\u2661", this::toggleLike);   // ♡ Like
         updateLikeBtn();
         actRow.addView(likeBtn);
-        actRow.addView(symBtn("\u21EA", this::shareVideo));   // ⇪ Teilen
         actRow.addView(symBtn("\u2637", this::showPlaylist));  // ☷ Playlist
+        actRow.addView(symBtn("\u21EA", this::shareVideo));   // ⇪ Teilen
         actRow.addView(symBtn("\u2B07", this::downloadStream)); // ⬇ Download
+        actRow.addView(symBtn("\u21D7", this::handOffExternal)); // ↗ externer Player
+        actRow.addView(symBtn("\u2630", this::reopenChooser));   // ☰ Videoquelle
+        actRow.addView(symBtn("\u2715", this::finish));          // ✕ Schliessen
         for (int i = 0; i < actRow.getChildCount(); i++) {
             View ch = actRow.getChildAt(i);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(bw,

@@ -151,6 +151,21 @@ public class UserStore {
         } catch (Exception ignored) {}
     }
 
+    // ---------- Video-Player-Modus ----------
+
+    /** exo = ExoPlayer direkt | web = WebView-Browser | ask = pro Video fragen. */
+    public static final String VP_EXO = "exo";
+    public static final String VP_WEB = "web";
+    public static final String VP_ASK = "ask";
+
+    public static String getVideoPlayerMode(Context c) {
+        return sp(c).getString("video_player_mode", VP_EXO);
+    }
+
+    public static void setVideoPlayerMode(Context c, String mode) {
+        sp(c).edit().putString("video_player_mode", mode).apply();
+    }
+
     // ---------- Site-Status (Geo/Login/Defekt - "was funktioniert") ----------
 
     /** Status-Werte: ok | geo | login | broken | empty | noscript | ws */

@@ -346,18 +346,43 @@ public class GlobalSearchActivity extends Activity {
             Bitmap bmp = MEM_CACHE.get(key);
             if (bmp == null) bmp = diskGet(key);
             if (bmp == null) {
+                java.net.HttpURLConnection c = null;
                 try {
                     URL u = new URL(key);
-                    java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
-                    c.setConnectTimeout(8000);
-                    c.setReadTimeout(10000);
+                    c = (java.net.HttpURLConnection) u.openConnection();
+                    // Wie in SiteActivity: hohe Latenz -> grosse Timeouts
+                    c.setConnectTimeout(15000);
+                    c.setReadTimeout(30000);
                     c.setInstanceFollowRedirects(true);
+                    c.setRequestProperty("User-Agent",
+                            "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+                    c.setRequestProperty("Accept", "image/avif,image/webp,image/*,*/*;q=0.8");
                     InputStream in = c.getInputStream();
-                    bmp = BitmapFactory.decodeStream(in);
+                    java.io.ByteArrayOutputStream bos = new java.io.ByteArrayOutputStream();
+                    byte[] buf = new byte[16384]; int n;
+                    while ((n = in.read(buf)) > 0) bos.write(buf, 0, n);
                     in.close();
-                    c.disconnect();
+                    byte[] data = bos.toByteArray();
+                    // AVIF unter .jpg-Endung (Search69-CDNs): Host merken,
+                    // Decode sinnlos -> ueberspringen
+                    if (!AvifThumbs.markIfAvif(key, data)) {
+                        bmp = BitmapFactory.decodeStream(new java.io.ByteArrayInputStream(data));
+                        // AVIF unter .jpg-Endung -> ImageDecoder
+                        if (bmp == null && android.os.Build.VERSION.SDK_INT >= 28) {
+                            try {
+                                bmp = android.graphics.ImageDecoder.decodeBitmap(
+                                        android.graphics.ImageDecoder.createSource(data),
+                                        (dec, info, src) -> dec.setAllocator(
+                                                android.graphics.ImageDecoder.ALLOCATOR_SOFTWARE));
+                            } catch (Exception ignored) {}
+                        }
+                    }
                     if (bmp != null) { MEM_CACHE.put(key, bmp); diskPut(key, bmp); }
-                } catch (Exception ignored) {}
+                    else android.util.Log.w("Cumiland", "gthumb decode-null: " + key);
+                } catch (Exception e) {
+                    android.util.Log.w("Cumiland", "gthumb ex (" + e.getClass().getSimpleName()
+                            + " " + e.getMessage() + "): " + key);
+                } finally { if (c != null) c.disconnect(); }
             }
             if (bmp != null) {
                 final Bitmap fb = bmp;
