@@ -1122,29 +1122,16 @@ public class SiteActivity extends Activity {
                 Bitmap bmp = MEM_CACHE.get(key);
                 if (bmp == null) bmp = diskGet(key);
                 if (bmp == null) {
-                    try {
-                        // Thumbnails direkt holen - mit Browser-Headern, viele
-                        // Tube-CDNs verlangen Referer/UA (sonst 403)
-                        URL u = new URL(key);
-                        java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
-                        c.setConnectTimeout(8000);
-                        c.setReadTimeout(10000);
-                        c.setInstanceFollowRedirects(true);
-                        c.setRequestProperty("User-Agent",
-                                "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
-                        if (referer != null) c.setRequestProperty("Referer", referer);
-                        InputStream in = c.getInputStream();
-                        bmp = BitmapFactory.decodeStream(in);
-                        in.close();
-                        c.disconnect();
-                        if (bmp != null) {
-                            MEM_CACHE.put(key, bmp);
-                            diskPut(key, bmp);
-                        } else {
-                            android.util.Log.w("Cumiland", "thumb leer: " + key);
-                        }
-                    } catch (Exception e) {
-                        android.util.Log.w("Cumiland", "thumb fail (" + e.getMessage() + "): " + key);
+                    // Manche CDNs (z.B. theyarehuge.com hinter Search69)
+                    // liefern 403 wenn ueberhaupt ein Referer kommt -
+                    // erst mit Referer, bei Fehler ohne nochmal probieren
+                    bmp = fetchThumb(key, referer);
+                    if (bmp == null && referer != null) bmp = fetchThumb(key, null);
+                    if (bmp != null) {
+                        MEM_CACHE.put(key, bmp);
+                        diskPut(key, bmp);
+                    } else {
+                        android.util.Log.w("Cumiland", "thumb fail: " + key);
                     }
                 }
                 if (bmp != null) {
@@ -1154,6 +1141,25 @@ public class SiteActivity extends Activity {
                     });
                 }
             });
+        }
+
+        /** Ein Thumbnail-Download (null Referer = kein Header). */
+        private Bitmap fetchThumb(String url, String referer) {
+            try {
+                URL u = new URL(url);
+                java.net.HttpURLConnection c = (java.net.HttpURLConnection) u.openConnection();
+                c.setConnectTimeout(8000);
+                c.setReadTimeout(10000);
+                c.setInstanceFollowRedirects(true);
+                c.setRequestProperty("User-Agent",
+                        "Mozilla/5.0 (Linux; Android 12) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120.0.0.0 Mobile Safari/537.36");
+                if (referer != null) c.setRequestProperty("Referer", referer);
+                InputStream in = c.getInputStream();
+                Bitmap bmp = BitmapFactory.decodeStream(in);
+                in.close();
+                c.disconnect();
+                return bmp;
+            } catch (Exception e) { return null; }
         }
 
         // Disk-Cache: filesDir/imgcache/<md5>

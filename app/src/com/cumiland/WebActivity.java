@@ -136,8 +136,10 @@ public class WebActivity extends Activity {
                     WebView view, android.webkit.WebResourceRequest request) {
                 String u = request.getUrl().toString();
                 if (NetFilter.isAdUrl(u)) {
-                    return new android.webkit.WebResourceResponse("text/plain",
-                            "utf-8", new java.io.ByteArrayInputStream(new byte[0]));
+                    // Typgerechte Stub-Antwort statt leerem Body -
+                    // Anti-Adblock-Bait (canRunAds, Bild-Dimensionen,
+                    // Script-Fehler) soll nicht anschlagen
+                    return NetFilter.blockedResponse(u);
                 }
                 return super.shouldInterceptRequest(view, request);
             }

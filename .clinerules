@@ -1,41 +1,52 @@
-# Cumiland — Regeln für Claude/Cline
+# Cumiland — Regeln für Cline (und andere Agenten)
 
-**Pflicht vor jeder Arbeit: `AGENTS.md` lesen** — dort stehen Build,
-Deploy, TV-Fallen und Architektur vollständig.
+**Verbindlich:** `AGENTS.md` ist die vollständige Projektdokumentation
+(Build, TV-Fallen, Architektur, Entwicklungsstand, Baustellen). Vor
+jeder Änderung lesen und einhalten. Diese Datei ist nur die Kurzfassung.
 
-Kurzfassung:
-- Build: `build.ps1` (powershell -NoProfile -ExecutionPolicy Bypass)
-- Deploy: `adb -s 192.168.8.120:5555 install -r Cumiland.apk` +
-  force-stop + `am start -n com.cumiland/.MainActivity`
-- TV ist 32-Bit ARM, ADB bei Schlaf unterbrochen, adb push >300KB
-  unzuverlässig — siehe AGENTS.md „TV-Fallen" für Workarounds.
-- Java-Code, UI-Strings/Kommentare auf Deutsch, kompakt.
-- Nach Änderungen: Build → Install → per uiautomator/logcat verifizieren.
-- AIDL unter `app\src\de\blinkt\openvpn\api\` nicht von Hand editieren
-  (Quelle: offizielle ics-openvpn remoteExample).
+## Build & Deploy
 
-## Pflichtlektüre-Bereiche in AGENTS.md (je nach Aufgabe)
+- Build: `powershell -NoProfile -ExecutionPolicy Bypass -File build.ps1`
+- Install: `adb -s 192.168.8.120:5555 install -r Cumiland.apk`
+  (vorher ggf. `adb shell pm trim-caches 2000000000` bei
+  „No room on allowed volumes" — /data war schon 97% voll)
+- Nach Install: `am force-stop com.cumiland` + neu starten.
+- Java 8, kein Gradle, UI-Text-Kommentare Deutsch, UI-Arbeit auf
+  dem Main-Thread (`Handler ui`), Netzwerk in eigenen Threads.
 
-- **„Funktionierende Methoden"**: CF/JS → Auto Web-Scrape,
-  Alter-Gates → WebView, Thumbnail-Clips → looksPlayable-Filter.
-  Bevor ein neuer Ansatz gebaut wird: erst prüfen, ob eine
-  bewährte Methode das schon löst.
-- **„Baustellen / Offene Punkte"**: was noch nicht funktioniert
-  (Cam/Debrid-Sites, Geo-Block-Restfälle, AWM-Videos nur via
-  WebView/Faphouse) — nicht als „kaputt" melden, wenn dort gelistet.
-- **Fehlerklassen-Denken (verbindlich)**: nach jedem Fix prüfen,
-  ob dieselbe Fehlerklasse auch anderswo auftritt (andere Sites/
-  Activities/analoge Pfade) und generisch lösen. In AGENTS.md
-  „Konventionen" als Regel dokumentiert.
-- **WebView/WebScrape-Fallen**: nie auf `readyState==='complete'`
-  warten (Ads blockieren); `/out/`-Redirects sind GEWOLLT
-  (outJumpsLeft); Cookie-Walls per JS auto-accepten
-  (pointer-events:none macht Maus-Klick unmöglich).
-- **Opal/Router-Arbeiten**: „Entwicklungsstand"-Abschnitt Opal +
-  `OpalManager`-Architektur-Eintrag lesen — RPC-Fallen
-  (`iface_name`, set_tunnel-Paramform) und Freifunk-TCP-only
-  sind dort dokumentiert. Passwörter niemals in Dateien/Commits.
-- **„TV-Fallen" + „Konventionen"**: immer relevant (Fokus-Diebe,
-  GridView-Typen, ENTER-Suche, Proxy-Tunnel vs. WebView-SSL).
-- **Änderungen am Player**: hnav/cnav-Fokusliste pflegen,
-  OK darf NIE externen Player öffnen (VLC-Falle, siehe AGENTS.md).
+## Architektur-Kurzfassung
+
+- `MainActivity` — 496 Sites, Suche, **Kat-Button** (cat-Filter),
+  ⚙-Einstellungen.
+- `SiteActivity` — Raster, History-Stack, Auto-Modus,
+  **Search69-Fallback** (`trySearch69Fallback`, 1×/Site).
+- `SiteScraper` — HTML-Scraping; `69search.com`-URLs → `Search69Api`
+  (`?sq=` Suche, `?s69site=` Quellen-Index, sonst Gruppen-Kategorien).
+- `Search69Api` — 69search.com/api/v1, 324 Quellen, kein Login,
+  15–45s Latenz → eigene Timeouts; `/videos/stream` → signierte
+  CDN-URLs (IP-gebunden → auf dem Gerät auflösen).
+- `StreamResolver` — mp4/m3u8-Extrakt + Player-iFrames +
+  Eporner-/xhr-API + Search69-Mirror-Auflösung; `looksPlayable`-
+  Filter IMMER anwenden (sonst Thumbnail-Clips als „Stream").
+- `PlayerActivity` — ExoPlayer; Auto-Play beste Quelle, Auto-Next
+  bei IO-Fehlern (`tryNextStream`), Aktionszeile: Like/Share/
+  Playlist(+Auto-Next)/Download, ↗ extern, ☰ Quellen.
+- `NetFilter`/`WebActivity` — Ad-Block mit typgerechten Stubs
+  (`blockedResponse`: canRunAds-JS, 1x1-GIF) — nie leeres HTML,
+  sonst „Ad Blocker detected"-Walls.
+- `SiteActivity.fetchThumb` — Referer-Header, bei Fehler Retry
+  OHNE (CDNs wie theyarehuge.com geben 403 auf jeglichen Referer).
+
+## Verbindliche Konventionen
+
+- **Fehlerklassen-generisch lösen:** Bugfix → prüfen, ob dieselbe
+  Fehlerklasse an anderen Stellen auftritt (andere Sites/Activities)
+  und dort ebenfalls generisch beheben.
+- Neue UI-Controls in PlayerActivity → hnav/cnav-Fokusliste.
+- GridView mit gemischten Typen → `getViewTypeCount()=2` +
+  `getItemViewType()` (sonst Recycle-Crash).
+- `sites.json`: `id/title/url/file` + optional `cat`; s69-*-Einträge
+  zeigen auf `69search.com/?s69site=<domain>` — in
+  GlobalSearchActivity/SiteStatusCheck werden sie übersprungen
+  (nicht entfernen!).
+- Keine Passwörter/Secrets committen (opal_pass nur in Prefs).

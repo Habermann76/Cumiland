@@ -31,8 +31,16 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
 
 ## Architektur
 
-- `MainActivity` — Site-Liste, Suche (Filter + OK = globale Suche),
-  ⚙-Einstellungen (Proxy, OVPN, externer Player, Auto-Modus), Statuszeile.
+- `MainActivity` — Site-Liste (496 Einträge), Suche (Filter + OK =
+  globale Suche), **Kat-Button** (Kategorie-Filter aus `cat`-Feld
+  in sites.json, Single-Choice-Dialog mit Anzahl), ⚙-Einstellungen
+  (Proxy, OVPN, externer Player, Auto-Modus), Statuszeile.
+- `Site` — hat `cat`-Feld (5-arg-Konstruktor, alte Signaturen
+  delegieren mit ""). `sites.json`-Einträge: `id/title/url/file`
+  + optional `cat`. s69-*-Einträge: url =
+  `https://69search.com/?s69site=<domain>`, cat = S69-Gruppe
+  (14 Gruppen, z.B. „HD Porn Tubes", „4K / FHD / Premium /
+  Fantasy / Family", „Live Cams Sites").
 - `SiteActivity` — Kodi-Style Raster: Kategorien/Videos-Umschaltung,
   History-Stack mit Modus, Global-Suchbegriffe als Kategorie-Kacheln,
   Auto-Modus (Geo-Block → Proxy/VPN), OVPN-Remote-API.
@@ -82,12 +90,13 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
   Lautstärke abgefangen BEVOR die Fokus-Suche läuft!).
   OK=Play/Pause NUR — kein Long-Press-EXTERNAL mehr (EXT-Button fiel
   Focus bei auto-aus → OK öffnete VLC; Fokus-Klau-Falle!).
-  Fallback-Kette: Fehler → sichtbarer Fehlertext + ↗-Button →
-  externer Player → WebActivity. „Videoquelle waehlen"-Dialog bei
-  mehreren Kandidaten (MP4/HLS/Player-Label mit Auflösung),
-  BACK bricht ab → WebView. Aktionszeile 3: Like (FavVideo),
-  Teilen, Playlist-Dialog + Auto-Next (`pl_urls`/`pl_titles`
-  Extras aus SiteActivity), Download nach
+  Fallback-Kette: Fehler → Auto-Next durch `lastResult.streams`
+  (tryNextStream, alle Quellen nacheinander) → sichtbarer Fehlertext
+  + ↗-Button → externer Player → WebActivity. Auto-Play: die
+  BESTE Quelle (Score-sortiert) startet SOFORT ohne Dialog; ☰
+  öffnet „Videoquelle waehlen" jederzeit nach. Aktionszeile 3:
+  Like (FavVideo), Teilen, Playlist-Dialog + Auto-Next
+  (`pl_urls`/`pl_titles` Extras aus SiteActivity), Download nach
   Android/media/com.cumiland/Movies/Cumiland.
 - `StreamResolver` — direkter mp4/m3u8-Extrakt + Player-iFrames,
   `resolveAll` liefert ALLE Kandidaten. `looksPlayable`-Filter:
@@ -109,6 +118,13 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
   (LEAF_CAT-Pattern, Index-Links werden übersprungen), akkumuliert
   Videos über MAX_PAGES=3 Folgeseiten (`link[rel=next]`/aria-label
   "Next page"), Dedupe per URL. Caps: 400 Videos/Seite, 200 Cats.
+- `NetFilter` — Ad-/Tracker-Domainliste (~100 Hosts: Google-Ads,
+  Ad-Exchanges, Adult-Popup-Netzwerke, Tracker). Block-Antwort via
+  `blockedResponse(url)`: TYPGERECHTE Stubs statt leerem Body —
+  .js → `window.canRunAds=true`, Bilder → 1x1-GIF, .css → leer,
+  sonst text/plain. Grund: Anti-Adblock-Bait (Script-Fehler,
+  Bild-Dimensionen, canRunAds-Flag) darf nicht anschlagen —
+  leere Responses wurden als „Ad Blocker detected" erkannt.
 - `WebActivity` — WebView mit Ad-Redirect-Block (fremde Hauptframe-
   Domains werden abgefangen; malvertising wie „hello."-Seiten),
   AUSNAHME `/out/`-Redirects (AWM): outJumpsLeft=3 erlaubte
@@ -168,7 +184,36 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
   sonst frisst ENTER den Umbruch (MultiLine-Falle, passierte bei
   MainActivity-Suchfeld).
 
-## Entwicklungsstand (Stand 2026-12-02, Opal-Integration + TCP-Präferenz)
+## Entwicklungsstand (Stand 2026-12-07, Search69-Integration)
+
+**Search69 (69search.com/api/v1) — Meta-Index, 324 Quellen:**
+- `/api/v1/sites` → `{groups:{name:[{website,logo}]}}` (14 Gruppen);
+  `/sites/videos?website=<domain>` → flacher Video-Index;
+  `/search?q=` → globale Suche; `/videos/stream?url=<hornyhill.st/
+  video/...>` → signierte CDN-URLs (ahcdn.com, IP-gebunden →
+  Auflösung MUSS auf dem Gerät laufen).
+- **Kein Login** für Suche/Index/Streams. API-Latenz 15–45s
+  (serverseitiges Scraping) → `Search69Api.get()` mit eigenen
+  Timeouts (15s connect/120s read), NICHT `pm.fetchText` (20s zu
+  knapp). `website`-Param ist case-insensitive, lowercase ok.
+- ** hornyhill.st ist http-only** (https timed out); Thumbs der
+  Quellen-CDNs (z.B. theyarehuge.com) liefern **403 sobald ein
+  Referer-Header kommt** → `SiteActivity.fetchThumb` retry't
+  automatisch OHNE Referer.
+- Einbindung: `SiteScraper`-Special-Case für `69search.com`-URLs
+  (`?sq=` Suche, `?s69site=` Quellen-Index, sonst `/sites`-Gruppen
+  als Kategorien). `sites.json`: 275 `s69-*`-Einträge + `cat`-Feld
+  (325 Einträge kategorisiert, Rest „ohne Kategorie" = uncategorized).
+- `GlobalSearchActivity` + `SiteStatusCheck` überspringen
+  `s69site=`-Wrapper (sonst 275 identische API-Calls).
+- Fallback-Kette in `SiteActivity`: HTML-Scraper → Auto Web-Scrape
+  → `trySearch69Fallback` (1×/Site, `s69Tried`, Label `[S69]`)
+  → Auto-Modus → WebView-Angebot.
+
+**496 Sites in sites.json** (221 Basis + 275 s69-*), alphabetisch
+nach Titel, `Kat`-Button filtert per `cat` (Single-Choice-Dialog).
+Suche per `?sq=`/`?s69site=` in SiteScraper, `stpl_`-Templates
+unverändert.
 
 **Opal-Router (GL.iNet, 192.168.8.1, Firmware 4.x):**
 - Login + Tunnel-Steuerung + WiFi-Config laufen produktiv.
@@ -199,8 +244,18 @@ site-status.json / sweep_report.py):**
 - **CF/JS-Schutz** → Auto Web-Scrape (WebView rendert, DOM-Extraktion).
   Die private IP passiert CF — deshalb stoppt WebScrape den Proxy-
   Tunnel. Umgekehrt: für Geo-Blocks Auto-Modus (Proxy/VPN).
-- **Video-Seiten ohne Direkt-Stream** → StreamResolver.resolveAll +
-  Quellenauswahl-Dialog; Player-iFrames als Fallback.
+- **Video-Seiten ohne Direkt-Stream** → StreamResolver.resolveAll;
+  Auto-Play startet die beste Quelle sofort (kein Dialog), ☰ =
+  Nachwahl, IO-Fehler → tryNextStream (nächste Quelle automatisch),
+  Player-iFrames als Fallback.
+- **Signierte Stream-APIs** → Muster Eporner (`EP.video.player.hash`
+  base16→base36 in `/xhr/video/<vid>`) und Search69
+  (`/videos/stream?url=`) funktionieren; Signaturen sind IP-gebunden
+  → IMMER auf dem Gerät auflösen, nie serverseitig cachen.
+- **Search69-API** → Meta-Fallback für jede Site (`siteVideos`/
+  `search`), liefert abspielbare hornyhill.st-Mirrors;
+  `/videos/stream` → ahcdn.com-MP4s. Langsam (15–45s) → Fallback,
+  nicht primär.
 - **Alters-Gates/Captcha** → WebView öffnet sich selbst (Bunny-Shield
   löst sich im WebView), PLAYER-Bridge findet video-Quellen.
 - **AWM-Netz** → Web-Scrape liefert Kategorien; Videos sind `/out/`-
@@ -208,13 +263,20 @@ site-status.json / sweep_report.py):**
 - **Thumbnail-Clips als „Stream"** → IMMER `looksPlayable`-Filter
   (preview/thumbs/sprite/`.mp4/`-Dir) — sonst spielt der Player
   10-Sekunden-Vorschau statt Video.
+- **Thumbnail-403** → manche CDNs blocken Referer komplett →
+  `fetchThumb` mit Referer, Retry OHNE (generisch, alle Sites).
+- **„Ad Blocker detected"-Walls** → `NetFilter.blockedResponse`
+  liefert typgerechte Stubs (JS canRunAds, 1x1-GIF, leeres CSS),
+  nie leeres text/plain — Bait-Checks schlagen nicht an.
 
 ## Baustellen / Offene Punkte
 
-- **~55 broken Sites**: ~30× AWM (jetzt per Web-Scrape teils nutzbar,
-  aber Videos nur extern), JS-Cam-Sites (BongaCams/Stripchat — Login/
-  Abo), Debrid-only (Noodlemagazine, SeaPorn), tote Domains,
-  Diagnose-Einträge (IP-TEST/PROXY-CHECK).
+- **~55 broken Sites** (Sweep-Basis): ~30× AWM (per Web-Scrape teils
+  nutzbar, aber Videos nur extern), JS-Cam-Sites (BongaCams/Stripchat —
+  Login/Abo), Debrid-only (Noodlemagazine, SeaPorn), tote Domains,
+  Diagnose-Einträge (IP-TEST/PROXY-CHECK). **Search69-Fallback fängt
+  einen Teil davon ab** (s69Tried, Label [S69]) — Rest ist zu prüfen,
+  ob die Domain in deren 324er-Index ist.
 - **Geo-Sites**: Auto-Modus (Proxy/VPN/Opal) vorhanden, aber OVPN-API-
   Freigabe im OpenVPN-Dialog muss einmalig bestätigt werden;
   Belka-Profile brauchen Credentials (`C:\Users\haber\OpenVPN\belka-auth.txt`).
@@ -223,8 +285,15 @@ site-status.json / sweep_report.py):**
   Faphouse-Seite; Cookie-Wall wird auto-akzeptiert, „Video ansehen"/
   Player ggf. per Maus-Klick. Kein direkter Stream (SPA-Quellen
   via API, nicht im statischen HTML).
-- **Globale Suche**: HTTP-only (kein Web-Scrape — zu langsam für
-  220 Sites); pro-Site-Suche nutzt Auto Web-Scrape.
+- **Globale Suche**: HTTP-only (kein Web-Scrape — zu langsam);
+  pro-Site-Suche nutzt Auto Web-Scrape + Search69-Fallback.
+  s69site-Wrapper sind aus der globalen Suche ausgenommen.
+- **Search69-Abhängigkeit**: Fremd-API, 15–45s Latenz, unklarer
+  Preis-/Auth-Fahrplan (App-Config-Endpunkte verlangen Guardian-Key)
+  → nie als einzige Quelle bauen, immer Fallback hinter Direkt-
+  Scraping.Indices können sich ändern → `s69Tried` pro Session.
+- **Kategorien**: `cat` nur auf Site-Ebene (sites.json); Video-
+  level Sortierung (Tags/Cast aus S69-API) ist NICHT implementiert.
 - **Player-Steuerung**: Fokus-Navigation manuell verdrahtet —
   neue Controls müssen in die hnav/cnav-Liste aufgenommen werden.
 - **Sweep-Artefakte** im Repo-Root (sweep.py, sweep_results.json,
@@ -241,3 +310,9 @@ site-status.json / sweep_report.py):**
   lösbar — Web-Scrape (WebView) oder IP-Reputation (Auto-Modus).
 - Free-Proxies churnen stark (~97% tot) — „X bereit" im Status ist
   der reale-tested-Stand.
+- Search69-API: kann jederzeit serverseitig abschalten/paid werden
+  (Guardian-Key-Auth existiert bereits für App-Endpoints) → Feature
+  muss degradierbar bleiben (Fallback-Kette fängt's ab).
+- TV-/data-Speicher: `/data` war 97% voll → `adb shell pm
+  trim-caches 2000000000` vor `install -r` wenn Install mit
+  „No room on allowed volumes" fehlschlägt.

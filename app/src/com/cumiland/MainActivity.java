@@ -61,6 +61,8 @@ public class MainActivity extends Activity {
     private String sitesUrl = "";
     private static final String SITES_URL_KEY = "sites_url";
     private static final String SITES_CACHE = "sites-remote.json";
+    private String activeCat = "";   // Kategorie-Filter ("" = alle)
+    private Button btnCat;
 
     @Override
     protected void onCreate(Bundle savedInstanceState) {
@@ -113,6 +115,16 @@ public class MainActivity extends Activity {
                 LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
         header.addView(btnCfg, cp);
         styleTvButton(btnCfg);
+
+        btnCat = new Button(this);
+        btnCat.setText("Kat");
+        btnCat.setTextSize(14);
+        btnCat.setOnClickListener(v -> pickCategory());
+        LinearLayout.LayoutParams kp = new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);
+        kp.leftMargin = 8;
+        header.addView(btnCat, kp);
+        styleTvButton(btnCat);
         root.addView(header);
 
         statusView = new TextView(this);
@@ -356,7 +368,8 @@ public class MainActivity extends Activity {
                 String id = o.optString("id", "site" + i);
                 String title = o.optString("title", id);
                 String u = o.optString("url", "");
-                if (u.startsWith("http")) out.add(new Site(id, title, u, o.optString("region", "")));
+                if (u.startsWith("http")) out.add(new Site(id, title, u,
+                        o.optString("region", ""), o.optString("cat", "")));
             }
         } catch (Exception ignored) {}
         return out;
@@ -413,16 +426,55 @@ public class MainActivity extends Activity {
         }
     }
 
+    /** Kategorie-Filter: alle "cat"-Werte der geladenen Sites. */
+    private void pickCategory() {
+        java.util.TreeMap<String, Integer> counts = new java.util.TreeMap<>();
+        for (Site s : all) {
+            if (s.cat == null || s.cat.isEmpty()) continue;
+            Integer n = counts.get(s.cat);
+            counts.put(s.cat, n == null ? 1 : n + 1);
+        }
+        if (counts.isEmpty()) {
+            Toast.makeText(this, "Keine Kategorien in der Site-Liste", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final List<String> cats = new ArrayList<>();
+        cats.add("Alle Sites");
+        final List<String> labels = new ArrayList<>();
+        labels.add("Alle Sites");
+        for (java.util.Map.Entry<String, Integer> e : counts.entrySet()) {
+            cats.add(e.getKey());
+            labels.add(e.getKey() + "  (" + e.getValue() + ")");
+        }
+        int sel = activeCat.isEmpty() ? 0 : cats.indexOf(activeCat);
+        new AlertDialog.Builder(this)
+                .setTitle("Kategorie")
+                .setSingleChoiceItems(labels.toArray(new CharSequence[0]), Math.max(sel, 0),
+                        (d, which) -> {
+                            activeCat = which <= 0 ? "" : cats.get(which);
+                            if (btnCat != null)
+                                btnCat.setText(activeCat.isEmpty() ? "Kat" : "Kat: " + activeCat);
+                            applyFilter(lastQuery);
+                            d.dismiss();
+                        })
+                .setNegativeButton("Abbrechen", null)
+                .show();
+    }
+
     private void applyFilter(String q) {
         lastQuery = q;
         shown.clear();
         String lq = q.toLowerCase();
         rebuildFavs();
-        for (Site s : favs) {
-            if (q.isEmpty() || s.title.toLowerCase().contains(lq) || s.url.toLowerCase().contains(lq))
-                shown.add(s);
+        // Favoriten nur ohne Kategorie-Filter
+        if (activeCat.isEmpty()) {
+            for (Site s : favs) {
+                if (q.isEmpty() || s.title.toLowerCase().contains(lq) || s.url.toLowerCase().contains(lq))
+                    shown.add(s);
+            }
         }
         for (Site s : all) {
+            if (!activeCat.isEmpty() && !activeCat.equals(s.cat)) continue;
             if (q.isEmpty() || s.title.toLowerCase().contains(lq) || s.url.toLowerCase().contains(lq))
                 shown.add(s);
         }
