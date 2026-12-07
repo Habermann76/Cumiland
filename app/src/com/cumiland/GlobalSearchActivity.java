@@ -169,7 +169,9 @@ public class GlobalSearchActivity extends Activity {
         suggRow.removeAllViews();
         String p = typed.trim().toLowerCase();
         Set<String> terms = new LinkedHashSet<>();
-        for (String t : UserStore.getSearchTerms(this)) if (!t.isEmpty()) terms.add(t.toLowerCase());
+        Set<String> userTerms = new LinkedHashSet<>();
+        for (String t : UserStore.getSearchTerms(this))
+            if (!t.isEmpty()) { terms.add(t.toLowerCase()); userTerms.add(t.toLowerCase()); }
         for (String t : POPULAR) terms.add(t);
         int shown = 0;
         int dens = (int) getResources().getDisplayMetrics().density;
@@ -181,6 +183,17 @@ public class GlobalSearchActivity extends Activity {
             chip.setTextSize(13);
             chip.setPadding(14 * dens, 4 * dens, 14 * dens, 4 * dens);
             chip.setOnClickListener(v -> { query.setText(t); startSearch(); });
+            // Long-Press = gespeicherten User-Begriff loeschen
+            // (nur UserStore-Terms, nicht die feste Popular-Liste)
+            if (userTerms.contains(t)) {
+                chip.setOnLongClickListener(v -> {
+                    UserStore.removeSearchTerm(this, t);
+                    updateSuggestions(query.getText().toString());
+                    Toast.makeText(this, "Suchbegriff \"" + t + "\" geloescht",
+                            Toast.LENGTH_SHORT).show();
+                    return true;
+                });
+            }
             styleBtn(chip);
             LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.WRAP_CONTENT, LinearLayout.LayoutParams.WRAP_CONTENT);

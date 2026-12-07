@@ -68,6 +68,16 @@ public class UserStore {
         setSearchTerms(c, l);
     }
 
+    /** Begriff entfernen (Long-Press auf SUCHE-Kachel/Vorschlag). */
+    public static synchronized void removeSearchTerm(Context c, String term) {
+        if (term == null) return;
+        List<String> l = getSearchTerms(c);
+        boolean ch = false;
+        for (int i = l.size() - 1; i >= 0; i--)
+            if (l.get(i).equalsIgnoreCase(term.trim())) { l.remove(i); ch = true; }
+        if (ch) setSearchTerms(c, l);
+    }
+
     // ---------- Site-Favoriten ----------
 
     public static synchronized List<FavSite> getFavSites(Context c) {

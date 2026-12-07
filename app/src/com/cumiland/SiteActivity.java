@@ -194,6 +194,15 @@ public class SiteActivity extends Activity {
         grid.setAdapter(adapter);
         grid.setOnItemClickListener((p, v, pos, id) -> onItem(pos));
         grid.setOnItemLongClickListener((p, v, pos, id) -> {
+            // Long-Press auf SUCHE-Kachel = globalen Begriff loeschen
+            if (showCategories && pos < searchTerms.size()) {
+                String t = searchTerms.remove(pos);
+                UserStore.removeSearchTerm(this, t);
+                ((BaseAdapter) grid.getAdapter()).notifyDataSetChanged();
+                Toast.makeText(this, "Suchbegriff \"" + t + "\" geloescht",
+                        Toast.LENGTH_SHORT).show();
+                return true;
+            }
             if (!showCategories && pos < videos.size()) {
                 SiteScraper.Video vd = videos.get(pos);
                 UserStore.FavVideo fv = new UserStore.FavVideo(vd.title, vd.pageUrl, vd.thumbUrl);

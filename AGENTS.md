@@ -136,6 +136,19 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
   nach pageFinished): klickt per JS Buttons mit Accept-Text/
   Accept-IDs — nötig weil Banner `pointer-events:none` haben
   kann (Maus-Klick unmöglich!) und OK-Klick unzuverlässig ist.
+- `XMediaApi` — XMedia-API (xmedia-api.ddns.me, Inside4ndroid):
+  `/api/categories` (68 Tags), `/api/<eporner|xhamster>/search/<q>
+  ?page=N` (30/Seite, Pagination via `page=`), `/api/<prov>/details
+  /<id>` → `sources[]` mit Quality-Labels (eporner MP4, xhamster
+  HLS bis 2160p). Stream-URLs IP-gebunden/zeitlich begrenzt →
+  Aufloesung auf dem Gerät. `?xm=<prov>`-Pseudo-Sites in
+  sites.json (Einträge „XMedia: Eporner/xHamster", cat „XMedia
+  API"); `SiteScraper` routet `?cat=`/`?q=`/`page=` darauf.
+  `StreamResolver` merged `XMediaApi.streams()` für
+  eporner.com/xhamster.com-Seiten (resolve + resolveAll).
+  FALLEN: `/categories` ohne `/api`-Prefix = 404 (Endpoint ist
+  `/api/categories`!); API-Call hat Direkt-Fetch + pm.fetchText-
+  Fallback (VPN-Tunnel kann Direktweg kappen).
 - `GlobalSearchActivity` — parallele Suche über alle Sites (16 Threads),
   Trefferzahlen pro Anbieter, Vorschau-Thumbnails, Suchbegriffe.
   Seiten-Prefetch: nach dem Rendern lädt ein 6-Thread-Pool die

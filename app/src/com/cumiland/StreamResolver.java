@@ -76,6 +76,13 @@ public class StreamResolver {
             if (!s69.isEmpty()) return s69.get(0);
         }
 
+        // XMedia-API (eporner/xhamster): aufgeloeste Quality-Quellen,
+        // bei xhamster die primaere Quelle (HLS bis 4K)
+        if (XMediaApi.isStreamHost(pageUrl)) {
+            List<String> xs = XMediaApi.streams(pageUrl, pm);
+            if (!xs.isEmpty()) return xs.get(0);
+        }
+
         // 2) Player-iFrames (External Hosts bevorzugt)
         Result r = collect(pageUrl, html);
         int tried = 0;
@@ -159,6 +166,19 @@ public class StreamResolver {
             List<String> sv = Search69Api.streams(pageUrl, pm);
             if (!sv.isEmpty()) {
                 List<String> merged = new ArrayList<>(sv);
+                for (String u : r.streams) if (!merged.contains(u)) merged.add(u);
+                r.streams.clear();
+                r.streams.addAll(merged);
+            }
+        }
+        // XMedia-API: serverseitig aufgeloeste Quellen fuer eporner/
+        // xhamster (eporner MP4, xhamster HLS bis 2160p, Quality-
+        // sortiert). Bei xhamster primaer, bei eporner ergaenzend
+        // zum eigenen XHR-Pfad (Dedupe via contains).
+        if (XMediaApi.isStreamHost(pageUrl)) {
+            List<String> xs = XMediaApi.streams(pageUrl, pm);
+            if (!xs.isEmpty()) {
+                List<String> merged = new ArrayList<>(xs);
                 for (String u : r.streams) if (!merged.contains(u)) merged.add(u);
                 r.streams.clear();
                 r.streams.addAll(merged);

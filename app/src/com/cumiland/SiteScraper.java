@@ -91,6 +91,29 @@ public class SiteScraper {
             r.finalUrl = pageUrl;
             return r;
         }
+        // XMedia-API-Pseudo-Site (?xm=eporner|xhamster): kein HTML,
+        // sondern JSON-API. ?cat=<tag> = Kategorie-Video such,
+        // ?q=<begriff> = Freitextsuche, sonst /api/categories.
+        if (XMediaApi.isXMediaSite(pageUrl)) {
+            String prov = XMediaApi.provider(pageUrl);
+            Result r;
+            if (prov == null) {
+                r = new Result();
+                r.error = "unbekannter Provider (?xm=)";
+            } else {
+                String cat = Search69Api.param(pageUrl, "cat");
+                String q = Search69Api.param(pageUrl, "q");
+                if (cat != null && !cat.isEmpty()) {
+                    r = XMediaApi.videos(prov, cat, pm, pageUrl);
+                } else if (q != null && !q.isEmpty()) {
+                    r = XMediaApi.videos(prov, q, pm, pageUrl);
+                } else {
+                    r = XMediaApi.categories(prov, pm, pageUrl);
+                }
+            }
+            r.finalUrl = pageUrl;
+            return r;
+        }
         Result r = new Result();
         r.finalUrl = pageUrl;
         String html;
@@ -293,6 +316,14 @@ public class SiteScraper {
             r.finalUrl = siteUrl;
             return r;
         }
+        if (XMediaApi.isXMediaSite(siteUrl)) {
+            String prov = XMediaApi.provider(siteUrl);
+            Result r = prov == null ? new Result() : XMediaApi.videos(prov, term, pm,
+                    siteUrl + (siteUrl.contains("?") ? "&" : "?") + "q=" + enc(term));
+            if (prov == null) r.error = "unbekannter Provider (?xm=)";
+            r.finalUrl = siteUrl;
+            return r;
+        }
         List<String> candidates = new ArrayList<>();
         if (template != null && template.contains("{q}")) {
             candidates.add(template.replace("{q}", enc(term)));
@@ -322,6 +353,14 @@ public class SiteScraper {
             r.finalUrl = siteUrl;
             return r;
         }
+        if (XMediaApi.isXMediaSite(siteUrl)) {
+            String prov = XMediaApi.provider(siteUrl);
+            Result r = prov == null ? new Result() : XMediaApi.videos(prov, term, pm,
+                    siteUrl + (siteUrl.contains("?") ? "&" : "?") + "q=" + enc(term));
+            if (prov == null) r.error = "unbekannter Provider (?xm=)";
+            r.finalUrl = siteUrl;
+            return r;
+        }
         List<String> candidates = new ArrayList<>();
         if (template != null && template.contains("{q}")) {
             candidates.add(template.replace("{q}", enc(term)));
@@ -341,6 +380,8 @@ public class SiteScraper {
     public static String searchUrl(String siteUrl, String term, String template) {
         if (Search69Api.isSearch69Site(siteUrl))
             return siteUrl + (siteUrl.contains("?") ? "&" : "?") + "sq=" + enc(term);
+        if (XMediaApi.isXMediaSite(siteUrl))
+            return siteUrl + (siteUrl.contains("?") ? "&" : "?") + "q=" + enc(term);
         if (template != null && template.contains("{q}"))
             return template.replace("{q}", enc(term));
         List<String> f = fallbackSearchUrls(siteUrl, term);
@@ -368,6 +409,14 @@ public class SiteScraper {
             empty.error = "kein Kategorie-Index gefunden";
             empty.finalUrl = siteUrl;
             return empty;
+        }
+        if (XMediaApi.isXMediaSite(siteUrl)) {
+            String prov = XMediaApi.provider(siteUrl);
+            Result r = prov == null ? new Result()
+                    : XMediaApi.categories(prov, pm, siteUrl);
+            if (prov == null) r.error = "unbekannter Provider (?xm=)";
+            r.finalUrl = siteUrl;
+            return r;
         }
         Result r = probeCategoryPaths(siteUrl, pm, 4);
         if (r != null && !r.categories.isEmpty()) return r;
