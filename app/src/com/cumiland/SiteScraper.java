@@ -468,6 +468,16 @@ public class SiteScraper {
         return t.length() >= 2;
     }
 
+    /** http -> https-Variante eines URLs (null-sicher, idempotent).
+     *  SeitenPLAYER verlangen teils Secure Context ("player needs
+     *  https") - https zuerst, bei Fehlschlag darf http nachgereicht
+     *  werden (siehe WebActivity/WebScrapeActivity-Fallback). */
+    public static String preferHttps(String url) {
+        if (url != null && url.startsWith("http://"))
+            return "https://" + url.substring(7);
+        return url;
+    }
+
     private static String resolve(String base, String href) {
         try {
             // Protocol-relative

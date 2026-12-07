@@ -268,6 +268,20 @@ site-status.json / sweep_report.py):**
 - **„Ad Blocker detected"-Walls** → `NetFilter.blockedResponse`
   liefert typgerechte Stubs (JS canRunAds, 1x1-GIF, leeres CSS),
   nie leeres text/plain — Bait-Checks schlagen nicht an.
+- **„Player needs https" / Secure-Context-Pages** →
+  `SiteScraper.preferHttps` upgraded http→https; WebActivity +
+  WebScrapeActivity laden zuerst https und fallen bei
+  Hauptframe-Fehler EINMAL auf das http-Original zurück
+  (`fallbackUrl`/`scrapeFallback`). Generisch für ALLE Sites —
+  nie fest auf eine Domain verdrahten.
+- **AVIF-Thumbnails** → Search69-CDNs liefern AVIF unter .jpg
+  (kein Decoder auf dem Gerät). `AvifThumbs` erkennt per
+  Magic-Bytes, Zellen bekommen `PassWebView` (object-fit:cover,
+  Touch-Passthrough — sonst frisst die WebView alle Klicks!).
+- **Lazy-Load-Thumbs** → img-Attribute nach Priorität wählen
+  (data-src > data-original > … > src), Platzhalter-URLs
+  (lightbox-blank/spacer/pixel) + UI-Titel (Qualitäts-Chips wie
+  „1080p", Site-Logo) in `extractVideo` verwerfen.
 
 ## Baustellen / Offene Punkte
 

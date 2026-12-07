@@ -36,6 +36,17 @@ jeder Änderung lesen und einhalten. Diese Datei ist nur die Kurzfassung.
   sonst „Ad Blocker detected"-Walls.
 - `SiteActivity.fetchThumb` — Referer-Header, bei Fehler Retry
   OHNE (CDNs wie theyarehuge.com geben 403 auf jeglichen Referer).
+- `AvifThumbs` — AVIF unter .jpg-Endung (Search69-CDNs) per
+  Magic-Bytes erkennen; Thumbnail-Zellen = `PassWebView`
+  (object-fit:cover, Touch-Passthrough — sonst frisst die WebView
+  Klicks!). `AvifThumbs.loadThumb` für die Bilddarstellung.
+- `SiteScraper.preferHttps` — http→https-Upgrade: WebActivity +
+  WebScrapeActivity laden IMMER zuerst https, bei Hauptframe-
+  Fehler einmal http-Retry (`fallbackUrl`/`scrapeFallback`).
+  Seitenplayer verlangen Secure Context („player needs https").
+- `SiteScraper.extractVideo` — img-Attribute nach Prioritaet
+  (data-src > … > src), Platzhalter (lightbox-blank u.a.) +
+  UI-Titel (Qualitaets-Chips, Site-Logo) werden verworfen.
 
 ## Verbindliche Konventionen
 

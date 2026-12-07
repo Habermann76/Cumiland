@@ -41,6 +41,8 @@ public class WebScrapeActivity extends Activity {
     private int attempts;
     private boolean extracting;
     private boolean tunnelStopped;   // eigener Proxy-Tunnel war aktiv
+    private String scrapeFallback;   // http-Original falls https scheitert
+    private String triedUrl;         // aktuell geladene Haupt-URL
     private JSONArray firstCats;     // Kategorien der Startseite
     private String fallbackInner;    // Startseiten-Ergebnis (Fallback)
     private final java.util.HashSet<String> triedCats = new java.util.HashSet<>();
@@ -134,6 +136,17 @@ public class WebScrapeActivity extends Activity {
             }
             @Override public void onReceivedError(WebView view, int code,
                     String desc, String url) {
+                // https-Upgarde fehlgeschlagen (http-only-Site)?
+                // Einmal auf das http-Original zurueckfallen
+                if (scrapeFallback != null && url != null && url.equals(triedUrl)) {
+                    String fb = scrapeFallback;
+                    scrapeFallback = null;
+                    triedUrl = fb;
+                    android.util.Log.i("Cumiland", "webscrape https fehlgeschlagen, retry http: " + fb);
+                    status.setText("Web-Scrape: https fehlgeschlagen, versuche http ...");
+                    view.loadUrl(fb);
+                    return;
+                }
                 status.setText("Web-Scrape: Ladefehler " + code + " - " + desc);
                 android.util.Log.w("Cumiland", "webscrape err " + code + " " + url);
             }
@@ -160,21 +173,27 @@ public class WebScrapeActivity extends Activity {
 
         String url = getIntent().getStringExtra(EXTRA_URL);
         if (url == null) { setResult(RESULT_CANCELED); finish(); return; }
+        // http -> https: einige Seiten verlangen Secure Context;
+        // http bleibt als Einmal-Fallback (onReceivedError)
+        String up = SiteScraper.preferHttps(url);
+        if (!up.equals(url)) scrapeFallback = url;
+        final String loadUrl = up;
 
         // Ein aktiver Proxy-Tunnel lenkt den GANZEN WebView-Traffic durch
         // evtl. tote Proxies (SSL-Fehler) - fuer den Scrape kurz stoppen,
         // die direkte Verbindung ist fuer JS/CF-Sites meist die richtige.
         if (ProxyVpnService.tunnelActive) {
             tunnelStopped = true;
-            android.util.Log.i("Cumiland", "webscrape: stoppe Tunnel fuer " + url);
+            android.util.Log.i("Cumiland", "webscrape: stoppe Tunnel fuer " + loadUrl);
             status.setText("Web-Scrape: stoppe Proxy-Tunnel ...");
             Intent i = new Intent(this, ProxyVpnService.class);
             i.setAction(ProxyVpnService.ACTION_STOP);
             startService(i);
             // Warten bis der Tunnel wirklich unten ist (VPN-Abbau ist async)
-            ui.postDelayed(() -> loadWhenReady(url), 2500);
+            ui.postDelayed(() -> loadWhenReady(loadUrl), 2500);
         } else {
-            web.loadUrl(url);
+            triedUrl = loadUrl;
+            web.loadUrl(loadUrl);
         }
         ui.postDelayed(timeoutTask, 55000);
     }
@@ -192,6 +211,7 @@ public class WebScrapeActivity extends Activity {
         android.util.Log.i("Cumiland", "webscrape loadUrl " + url
                 + " tunnelActive=" + ProxyVpnService.tunnelActive
                 + " waits=" + tunnelWaits);
+        triedUrl = url;
         web.loadUrl(url);
     }
 

@@ -32,6 +32,7 @@ public class WebActivity extends Activity {
     private boolean geoRetried;
     private String pageHost = "";
     private int outJumpsLeft;   // /out/-Redirect-Kette (AWM -> Faphouse & Co.)
+    private String fallbackUrl; // http-Original falls https-Upgarde scheitert
     private ProxyManager pm;
     private TextView playerBtn;
     private long pageFinishedAt;
@@ -158,7 +159,18 @@ public class WebActivity extends Activity {
 
             @Override
             public void onReceivedError(WebView view, WebResourceRequest request, android.webkit.WebResourceError error) {
-                if (request.isForMainFrame()) geoBlock("Netzwerkfehler");
+                if (request.isForMainFrame()) {
+                    // https-Upgarde fehlgeschlagen (http-only-Site)?
+                    // Einmal auf das http-Original zurueckfallen
+                    if (fallbackUrl != null) {
+                        String fb = fallbackUrl;
+                        fallbackUrl = null;
+                        android.util.Log.i("Cumiland", "https fehlgeschlagen, retry http: " + fb);
+                        view.loadUrl(fb);
+                        return;
+                    }
+                    geoBlock("Netzwerkfehler");
+                }
             }
 
             @Override
@@ -180,6 +192,13 @@ public class WebActivity extends Activity {
         String title = getIntent().getStringExtra("title");
         siteRegion = getIntent().getStringExtra("region");
         if (siteRegion == null) siteRegion = "";
+        // http -> https: Seitenplayer verlangen Secure Context
+        // ("player needs https"); http bleibt als Fallback
+        if (url != null) {
+            String up = SiteScraper.preferHttps(url);
+            if (!up.equals(url)) fallbackUrl = url;
+            url = up;
+        }
         try { pageHost = Uri.parse(url).getHost(); } catch (Exception ignored) {}
         // AWM-/out/-Links: Redirect-Kette zum Video-Host zulassen
         outJumpsLeft = (url != null && url.contains("/out/")) ? 3 : 0;
