@@ -73,6 +73,12 @@
             android:exported="false"
             android:grantUriPermissions="true" />
 
+        <provider
+            android:name=".UpdateProvider"
+            android:authorities="com.cumiland.updateprovider"
+            android:exported="false"
+            android:grantUriPermissions="true" />
+
         <service
             android:name=".ProxyVpnService"
             android:exported="false"

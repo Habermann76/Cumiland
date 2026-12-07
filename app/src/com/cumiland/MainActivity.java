@@ -2,6 +2,7 @@ package com.cumiland;
 
 import android.app.Activity;
 import android.app.AlertDialog;
+import android.app.ProgressDialog;
 import android.content.Intent;
 import android.content.SharedPreferences;
 import android.graphics.Color;
@@ -200,6 +201,65 @@ public class MainActivity extends Activity {
         // Spenden-Hinweis einmalig beim Start (wegklickbar, Settings wiederholbar)
         // Spenden-Hinweis bei jedem Start (kurz, auto-dismiss ~6s)
         ui.postDelayed(() -> DonateDialog.show(MainActivity.this), 2000);
+        // Update-Check beim Start (auto: nur Dialog wenn was Neues)
+        ui.postDelayed(() -> {
+            if (!isFinishing() && !isDestroyed() && !updateChecked) {
+                updateChecked = true;
+                checkUpdate(true);
+            }
+        }, 5000);
+    }
+
+    private static boolean updateChecked = false;
+
+    // ---------- Update (GitHub-Release) ----------
+
+    private void checkUpdate(boolean auto) {
+        String cur = UpdateChecker.versionName(this);
+        ProgressDialog pd = new ProgressDialog(this);
+        pd.setMessage("Pruefe auf Updates...");
+        pd.setCancelable(false);
+        pd.show();
+        UpdateChecker.checkLatest(this, (latest, url) -> runOnUiThread(() -> {
+            pd.dismiss();
+            if (latest == null) {
+                if (!auto) Toast.makeText(this, "Update-Check fehlgeschlagen",
+                        Toast.LENGTH_LONG).show();
+                return;
+            }
+            if (!UpdateChecker.isNewer(latest, cur)) {
+                if (!auto) new AlertDialog.Builder(this)
+                        .setTitle("Update")
+                        .setMessage(cur + " - du bist aktuell (" + latest + ")")
+                        .setPositiveButton("OK", null).show();
+                return;
+            }
+            new AlertDialog.Builder(this)
+                    .setTitle("Update verfuegbar")
+                    .setMessage(cur + " -> " + latest)
+                    .setPositiveButton("Herunterladen & Installieren", (d, w) -> downloadAndInstall(url))
+                    .setNegativeButton("Spaeter", null).show();
+        }));
+    }
+
+    private void downloadAndInstall(String url) {
+        ProgressDialog pd = new ProgressDialog(this);
+        pd.setMessage("Lade Update herunter...");
+        pd.setProgressStyle(ProgressDialog.STYLE_HORIZONTAL);
+        pd.setMax(100);
+        pd.setCancelable(false);
+        pd.show();
+        new Thread(() -> {
+            boolean ok = UpdateChecker.download(this, url, (done, total) -> runOnUiThread(() -> {
+                if (total > 0) pd.setProgress((int) (done * 100 / total));
+            }));
+            runOnUiThread(() -> {
+                pd.dismiss();
+                if (ok) UpdateChecker.install(this);
+                else Toast.makeText(this, "Update-Download fehlgeschlagen",
+                        Toast.LENGTH_LONG).show();
+            });
+        }).start();
     }
 
     /** TV-tauglicher Fokus-Style: orangener Hintergrund + dunkle Schrift bei Fokus. */
@@ -626,6 +686,7 @@ public class MainActivity extends Activity {
                 "Sprache: " + Translator.langLabel(this),
                 "Suchbegriffe ...",
                 "Sites-Status pruefen ...",
+                "Update pruefen ...",
                 "Spenden / Ueber ..."
         };
         new AlertDialog.Builder(this)
@@ -654,7 +715,8 @@ public class MainActivity extends Activity {
                         case 12: pickLanguage(); break;
                         case 13: editSearchTerms(); break;
                         case 14: checkSiteStatuses(); break;
-                        case 15: DonateDialog.show(this); break;
+                        case 15: checkUpdate(false); break;
+                        case 16: DonateDialog.show(this); break;
                     }
                 })
                 .show();
