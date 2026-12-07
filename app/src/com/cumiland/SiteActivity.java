@@ -78,6 +78,11 @@ public class SiteActivity extends Activity {
     private Boolean pendingMode; // Modus fuer naechsten Load (BACK-Restore)
     private final List<String> searchTerms = new ArrayList<>(); // globale Suchbegriffe
     private String nextUrl;
+    // Prefetch: naechste Seite laeuft im Hintergrund mit, damit
+    // "Weiter laden" sofort kommt (Search69-API braucht 15-45s!)
+    private SiteScraper.Result prefetched;
+    private String prefetchedUrl;
+    private String prefetchingUrl;
     private String currentLabel = "";
     private String lastTemplate; // Such-Template der aktuellen Site
     private boolean forceVideos; // "Alle Videos"-Kachel: Modus explizit setzen
@@ -410,6 +415,7 @@ public class SiteActivity extends Activity {
         cats.clear(); cats.addAll(r.categories);
         videos.clear(); videos.addAll(r.videos);
         nextUrl = r.nextUrl;
+        prefetchNext();
         currentLabel = label;
         if (r.searchTemplate != null) {
             lastTemplate = r.searchTemplate;
@@ -854,8 +860,30 @@ public class SiteActivity extends Activity {
         btnFav.setText(fav ? "Fav*" : "Fav");
     }
 
+    /** Naechste Seite im Hintergrund vorladen (einmal pro URL). */
+    private void prefetchNext() {
+        final String u = nextUrl;
+        if (u == null || u.equals(prefetchedUrl) || u.equals(prefetchingUrl)) return;
+        prefetchingUrl = u;
+        new Thread(() -> {
+            SiteScraper.Result r = SiteScraper.scrape(u, pm);
+            ui.post(() -> {
+                prefetchingUrl = null;
+                if (r != null && r.ok) { prefetched = r; prefetchedUrl = u; }
+            });
+        }, "prefetch").start();
+    }
+
     private void loadMore() {
         if (nextUrl == null || loading) return;
+        // Prefetch Treffer? -> sofort anwenden, naechste Seite wieder vorladen
+        if (prefetched != null && nextUrl.equals(prefetchedUrl)) {
+            SiteScraper.Result r = prefetched;
+            String u = nextUrl;
+            prefetched = null; prefetchedUrl = null;
+            applyResult(r, currentLabel + " (weiter)", true, u);
+            return;
+        }
         load(nextUrl, currentLabel + " (weiter)", true);
     }
 
