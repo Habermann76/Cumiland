@@ -43,7 +43,7 @@ public class SiteScraper {
     private static final Pattern IMG_TAG = Pattern.compile(
             "<img\\b[^>]*>", Pattern.CASE_INSENSITIVE);
     private static final Pattern IMG_SRC = Pattern.compile(
-            "(?:data-src|data-original|data-lazy-src|data-thumb|data-image|data-webp|src|data-srcset)\\s*=\\s*[\"']([^\"']+)[\"']",
+            "(data-srcset|data-src|data-original|data-lazy-src|data-thumb|data-image|data-webp|src)\\s*=\\s*[\"']([^\"']+)[\"']",
             Pattern.CASE_INSENSITIVE);
     private static final Pattern SRCSET = Pattern.compile(
             "srcset\\s*=\\s*[\"']([^\"']+)[\"']", Pattern.CASE_INSENSITIVE);
@@ -374,12 +374,18 @@ public class SiteScraper {
         Matcher im = IMG_TAG.matcher(inner);
         if (!im.find()) return null;
         String tag = im.group();
-        // Lazy-Loader: data-* Attribute bevorzugen, data:-Platzhalter ueberspringen
+        // Lazy-Loader: data-* Attribute haben Prioritaet vor src=
+        // (xvideos: src=lightbox-blank.gif-Platzhalter steht TEXTUELL
+        // vor data-src=echtes-Bild -> erste Fundstelle gewinnt falsch)
         String thumb = null;
+        int bestPri = Integer.MAX_VALUE;
         Matcher sm = IMG_SRC.matcher(tag);
         while (sm.find()) {
-            String cand = sm.group(1);
-            if (cand != null && !cand.startsWith("data:")) { thumb = cand; break; }
+            String cand = sm.group(2);
+            if (cand == null || cand.startsWith("data:")) continue;
+            if (isPlaceholderImg(cand)) continue;
+            int pri = imgAttrPriority(sm.group(1));
+            if (pri < bestPri) { bestPri = pri; thumb = cand; }
         }
         if (thumb == null) {
             Matcher ss = SRCSET.matcher(tag);
@@ -406,6 +412,31 @@ public class SiteScraper {
             try { v.thumbUrl = resolve(basePage, thumb); } catch (Exception ignored) {}
         }
         return v;
+    }
+
+    /** Prioritaet der img-Attribute: data-* (echtes Lazy-Bild) > src. */
+    private static int imgAttrPriority(String name) {
+        switch (name.toLowerCase(java.util.Locale.US)) {
+            case "data-src": return 0;
+            case "data-original": return 1;
+            case "data-lazy-src": return 2;
+            case "data-thumb": return 3;
+            case "data-image": return 4;
+            case "data-webp": return 5;
+            case "data-srcset": return 6;
+            default: return 9; // src
+        }
+    }
+
+    /** Bekannte Platzhalter-Bilder (Lazy-Loading-Skelette). */
+    private static boolean isPlaceholderImg(String url) {
+        String u = url.toLowerCase(java.util.Locale.US);
+        return u.contains("lightbox-blank") || u.contains("placeholder")
+                || u.contains("lazyload") || u.contains("lazy-load")
+                || u.contains("spacer") || u.contains("1x1")
+                || u.contains("pixel") || u.contains("blank.")
+                || u.contains("grey.") || u.contains("gray.")
+                || u.contains("loading.") || u.contains("loader.");
     }
 
     /** Erster Domain-Bestandteil als "Marke" (xvideos.com -> xvideos). */
