@@ -34,7 +34,11 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
 - `MainActivity` — Site-Liste (496 Einträge), Suche (Filter + OK =
   globale Suche), **Kat-Button** (Kategorie-Filter aus `cat`-Feld
   in sites.json, Single-Choice-Dialog mit Anzahl), ⚙-Einstellungen
-  (Proxy, OVPN, externer Player, Auto-Modus), Statuszeile.
+  (Proxy-Tunnel, **Proxy-Dropdown `pickProxy`**: eigene zuerst,
+  dann Free sortiert nach Latenz, `ProxyManager.setActive`),
+  OVPN-Profil-Waehler, **Opal-Menue** (`opalPick`: Exit-Kandidaten
+  via vpn-client/ovpn-client, TCP sortiert, Land-Match), externer
+  Player, Auto-Modus), Statuszeile.
 - `Site` — hat `cat`-Feld (5-arg-Konstruktor, alte Signaturen
   delegieren mit ""). `sites.json`-Einträge: `id/title/url/file`
   + optional `cat`. s69-*-Einträge: url =
