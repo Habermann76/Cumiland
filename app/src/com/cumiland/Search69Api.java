@@ -89,21 +89,31 @@ public class Search69Api {
     // ---------- Suche / Site-Index ----------
 
     /** /search?q= -> Videos (url = hornyhill.st-Mirror). */
-    public static SiteScraper.Result search(String term, ProxyManager pm) {
-        return videos(API + "/search?q=" + enc(term), pm);
+    public static SiteScraper.Result search(String term, ProxyManager pm, String pageUrl) {
+        return videos(API + "/search?q=" + enc(term), pm, pageUrl);
     }
 
     /** /sites/videos?website=<domain> -> Videos einer Quell-Site. */
-    public static SiteScraper.Result siteVideos(String website, ProxyManager pm) {
-        return videos(API + "/sites/videos?website=" + enc(website), pm);
+    public static SiteScraper.Result siteVideos(String website, ProxyManager pm, String pageUrl) {
+        return videos(API + "/sites/videos?website=" + enc(website), pm, pageUrl);
     }
 
-    private static SiteScraper.Result videos(String apiUrl, ProxyManager pm) {
+    private static SiteScraper.Result videos(String apiUrl, ProxyManager pm, String pageUrl) {
         SiteScraper.Result r = new SiteScraper.Result();
+        // Pagination: API liefert 48/Seite, ?page=N blaettert
+        // (next_page im JSON). pageUrl = die 69search.com-URL mit
+        // ?sq=/?s69site= - nextUrl zeigt auf die naechste Seite.
+        int curPage = 1;
+        try {
+            String p = param(pageUrl, "page");
+            if (p != null) curPage = Integer.parseInt(p);
+        } catch (Exception ignored) {}
+        if (curPage > 1) apiUrl += "&page=" + curPage;
         String body = get(apiUrl, pm);
         if (body == null) { r.error = "Search69-API nicht erreichbar"; return r; }
         try {
-            JSONArray arr = new JSONObject(body).optJSONArray("results");
+            JSONObject j = new JSONObject(body);
+            JSONArray arr = j.optJSONArray("results");
             if (arr == null) { r.error = "keine Ergebnisse"; return r; }
             for (int i = 0; i < arr.length() && r.videos.size() < MAX_VIDEOS; i++) {
                 JSONObject v = arr.optJSONObject(i);
@@ -119,6 +129,18 @@ public class Search69Api {
             }
             r.ok = !r.videos.isEmpty();
             if (!r.ok) r.error = "keine Videos in Antwort";
+            // naechste API-Seite als "Weiter laden"-URL (page-Param hoch)
+            int next = j.optInt("next_page", 0);
+            if (next > 0 && r.ok && pageUrl != null) {
+                String sep = pageUrl.contains("?") ? "&" : "?";
+                String np = param(pageUrl, "page");
+                if (np != null) {
+                    // page-Param schon vorhanden -> ersetzen
+                    r.nextUrl = pageUrl.replaceAll("([?&])page=\\d+", "$1page=" + next);
+                } else {
+                    r.nextUrl = pageUrl + sep + "page=" + next;
+                }
+            }
         } catch (Exception e) { r.error = "API-JSON Fehler: " + e.getMessage(); }
         return r;
     }
@@ -179,7 +201,7 @@ public class Search69Api {
 
     // ---------- HTTP ----------
 
-    private static String enc(String s) {
+    static String enc(String s) {
         try { return URLEncoder.encode(s, "UTF-8"); }
         catch (Exception e) { return s; }
     }

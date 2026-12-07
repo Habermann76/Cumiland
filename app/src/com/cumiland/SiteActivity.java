@@ -378,10 +378,14 @@ public class SiteActivity extends Activity {
         final String term = label != null && label.startsWith("Suche: ")
                 ? label.substring(7).trim() : null;
         statusView.setText("versuche Search69-API ...");
+        // Pagination-Kontext: nextUrl muss eine 69search-URL sein
+        final String s69page = term != null && !term.isEmpty()
+                ? "https://69search.com/?sq=" + Search69Api.enc(term)
+                : "https://69search.com/?s69site=" + Search69Api.enc(siteKey());
         new Thread(() -> {
             SiteScraper.Result r2 = term != null && !term.isEmpty()
-                    ? Search69Api.search(term, pm)
-                    : Search69Api.siteVideos(siteKey(), pm);
+                    ? Search69Api.search(term, pm, s69page)
+                    : Search69Api.siteVideos(siteKey(), pm, s69page);
             ui.post(() -> {
                 if (r2 != null && r2.ok && !r2.videos.isEmpty()) {
                     r2.finalUrl = historyUrl;

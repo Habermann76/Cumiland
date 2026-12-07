@@ -85,8 +85,8 @@ public class SiteScraper {
             String sq = Search69Api.param(pageUrl, "sq");
             String s69site = Search69Api.param(pageUrl, "s69site");
             Result r;
-            if (sq != null && !sq.isEmpty()) r = Search69Api.search(sq, pm);
-            else if (s69site != null && !s69site.isEmpty()) r = Search69Api.siteVideos(s69site, pm);
+            if (sq != null && !sq.isEmpty()) r = Search69Api.search(sq, pm, pageUrl);
+            else if (s69site != null && !s69site.isEmpty()) r = Search69Api.siteVideos(s69site, pm, pageUrl);
             else r = Search69Api.index(pm);
             r.finalUrl = pageUrl;
             return r;
@@ -288,7 +288,8 @@ public class SiteScraper {
      */
     public static Result search(String siteUrl, String term, String template, ProxyManager pm) {
         if (Search69Api.isSearch69Site(siteUrl)) {
-            Result r = Search69Api.search(term, pm);
+            Result r = Search69Api.search(term, pm,
+                    "https://69search.com/?sq=" + enc(term));
             r.finalUrl = siteUrl;
             return r;
         }
@@ -316,7 +317,8 @@ public class SiteScraper {
      */
     public static Result quickSearch(String siteUrl, String term, String template, ProxyManager pm) {
         if (Search69Api.isSearch69Site(siteUrl)) {
-            Result r = Search69Api.search(term, pm);
+            Result r = Search69Api.search(term, pm,
+                    "https://69search.com/?sq=" + enc(term));
             r.finalUrl = siteUrl;
             return r;
         }
@@ -350,7 +352,33 @@ public class SiteScraper {
      * (/categories, /cat, ...) bis eine Seite mit Kategorie-Links kommt.
      */
     public static Result categoryIndex(String siteUrl, ProxyManager pm) {
-        if (Search69Api.isSearch69Site(siteUrl)) return scrape(siteUrl, pm);
+        if (Search69Api.isSearch69Site(siteUrl)) {
+            // ?s69site=<domain>: API liefert keine Kategorien - stattdessen
+            // den Kategorie-Index der ECHTEN Quell-Site scrapen
+            // (https UND http, manche Quellen sind http-only).
+            // Schlaegt alles fehl, gibt es schlicht keine Kategorien
+            // (keine leeren Kategorie-Kacheln).
+            String dom = Search69Api.param(siteUrl, "s69site");
+            if (dom == null || dom.isEmpty()) return scrape(siteUrl, pm);
+            Result r = probeCategoryPaths("https://" + dom, pm, 4);
+            if (r == null || r.categories.isEmpty())
+                r = probeCategoryPaths("http://" + dom, pm, 4);
+            if (r != null && !r.categories.isEmpty()) return r;
+            Result empty = new Result();
+            empty.error = "kein Kategorie-Index gefunden";
+            empty.finalUrl = siteUrl;
+            return empty;
+        }
+        Result r = probeCategoryPaths(siteUrl, pm, 4);
+        if (r != null && !r.categories.isEmpty()) return r;
+        Result e = new Result();
+        e.error = "kein Kategorie-Index gefunden";
+        e.finalUrl = siteUrl;
+        return e;
+    }
+
+    /** Übliche Kategorie-Pfade einer Site durchprobieren (null = alle leer). */
+    private static Result probeCategoryPaths(String siteUrl, ProxyManager pm, int maxPaths) {
         String b = siteUrl.endsWith("/") ? siteUrl.substring(0, siteUrl.length() - 1) : siteUrl;
         String[] candidates = {
                 b + "/categories/", b + "/categories", b + "/cat/", b + "/categories.html",
@@ -359,15 +387,12 @@ public class SiteScraper {
         Result last = null;
         int tried = 0;
         for (String u : candidates) {
-            if (tried++ >= 4) break;
+            if (tried++ >= maxPaths) break;
             Result r = scrape(u, pm);
             if (!r.categories.isEmpty()) return r;
             last = r;
         }
-        Result r = new Result();
-        r.error = "kein Kategorie-Index gefunden";
-        r.finalUrl = siteUrl;
-        return r;
+        return last;
     }
 
     private static Video extractVideo(String inner, String pageUrl, String basePage, String aTitle) {
