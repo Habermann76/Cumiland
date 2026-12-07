@@ -31,13 +31,14 @@ public class DonateDialog {
     private static final String KOFI_URL = "https://ko-fi.com/Habermann76";
 
     private static final String PURPOSE =
-            "Cumiland 0.1 Alpha - der universelle Werkzeugkasten fuer "
+            "Cumiland 0.1.5 - der universelle Werkzeugkasten fuer "
             + "sanfte Handentspannung.\n\n"
             + "Man liest ja ueberall, man solle 5x pro Woche 'abspritzen', "
             + "um Hoden- und Prostatakrebs vorzubeugen. Diese App ist der "
-            + "technische Beitrag dazu: 220 Tube-Sites, eigene "
-            + "Proxy-Rotation gegen Geo-Blocks, Auto-Scraping und "
-            + "Kodi-artige Bedienung.\n\n"
+            + "technische Beitrag dazu: 496 Tube-Quellen (220 eigene "
+            + "plus 275 über die Search69-API), ExoPlayer-Streaming, "
+            + "eigene Proxy-Rotation gegen Geo-Blocks, Auto-Scraping "
+            + "und Kodi-artige Bedienung.\n\n"
             + "Das Projekt steckt in der Alpha - ich arbeite weiter "
             + "daran und erweitere es. Es basiert auf dem Kodi-Addon "
             + "'Cumination' als Vorbild.\n\n"

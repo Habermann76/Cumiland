@@ -1,9 +1,13 @@
 # Cumiland
 
-Android-App: WebView-basierter Browser fuer die **169 Sites** der
+Android-App für **496 Tube-Quellen**: 220 eigene Sites aus dem
 [Kodi-Addon Cumination](https://github.com/dobbelina/repository.dobbelina)
-(`plugin.video.cumination`), plus integrierte **Proxy-Rotation** fuer
-Geo-Blockades. Fernbedienungs-tauglich (D-Pad-Navigation).
+(`plugin.video.cumination`) plus **275 weitere Quellen über die
+[Search69-API](https://69search.com)** (Meta-Suchindex über 300+
+Seiten). Eingebaut: **ExoPlayer-Streaming**, **Proxy-Rotation** für
+Geo-Blockades, Auto-Scraping und OpenVPN/Opal-Router-Anbindung.
+Fernbedienungs-tauglich (D-Pad-Navigation, korrekte 16:9-Vollbild-
+Wiedergabe).
 
 > **Nur fuer Erwachsene (18+).** Die App oeffnet beim ersten Start einen
 > Alters-Dialog. Inhalte werden von Drittseiten geladen - Cumiland
@@ -15,17 +19,37 @@ Geo-Blockades. Fernbedienungs-tauglich (D-Pad-Navigation).
 
 ## Features
 
-- **220 Eintraege**: 169 Sites aus Cumination + 49 AWM-Netzwerk-UnterSites
-  (`awmnet.py`-Aggregator, via `extract_sites.py`) + IP-TEST/PROXY-CHECK.
-  Liste + Suche, D-Pad-tauglich.
-- **Kodi-artige Site-Ansicht** (`SiteActivity` + `SiteScraper`): generischer
-  HTML-Scraper extrahiert Kategorien und Video-Eintraege (Titel, URL,
-  Thumbnail - lazy-loader-sicher: data-src/data-webp vor src, data:-
-  Platzhalter werden uebersprungen, `<a title>` priorisiert).
-  Grid-UI mit 3 Spalten, Daumen-Vorschau (Memory+Disk-Cache),
+- **496 Eintraege**: 220 eigene Sites (169 Cumination + 49 AWM-Netzwerk
+  + Diagnose) + 275 Search69-Quellen + ein Search69-Übersichtseintrag
+  mit Gruppen-Kategorien (4K/FHD, Amateur, Asian/JAV, Live Cams …).
+  **Kat-Button** filtert die Liste nach Kategorie, Suchfeld filtert
+  parallel. Liste + Suche, D-Pad-tauglich.
+- **Search69-API** (`Search69Api`): Meta-Index über 300+ Quellen ohne
+  Login. `?sq=` = Suche, `?s69site=<domain>` = Quellen-Index,
+  `/videos/stream` löst die Videos zu signierten CDN-URLs mit echten
+  Auflösungs-Labels auf (IP-gebunden → auf dem Gerät aufgelöst).
+  Automatischer Fallback: schlägt Scraper + Web-Scrape fehl, springt
+  die App selbst auf die API um (`…[S69]`-Label).
+- **ExoPlayer-Streaming** (`PlayerActivity` + `Media3`): 16:9-Vollbild,
+  Kodi-artige Steuerleiste (Transport + Like/Share/Playlist/Download/
+  externer Player/Quellenwahl, sortiert), **Auto-Play der besten
+  Quelle** ohne Chooser-Dialog, **Auto-Next** bei Fehlern, Playlist-
+  Modus mit Auto-Weiter, Download nach
+  `Android/media/com.cumiland/Movies/`. `StreamResolver` extrahiert
+  mp4/m3u8 inkl. Player-iFrames, Eporner-XHR-API und Search69-Mirrors;
+  `looksPlayable`-Filter sortiert Thumbnail-Clips raus.
+- **Video-Player-Modus** (Einstellungen): ExoPlayer direkt /
+  WebView-Browser (Komplettseite mit Site-Player) / pro Video fragen
+  (inkl. „Immer WebView").
+- **Kodi-artige Site-Ansicht** (`SiteActivity` + `SiteScraper`):
+  generischer HTML-Scraper extrahiert Kategorien und Video-Eintraege
+  (Titel, URL, Thumbnail — lazy-loader-sicher: data-src vor src,
+  Platzhalter- und UI-Titel wie „1080p"/Site-Logo werden verworfen).
+  Grid-UI mit Daumen-Vorschau (Memory+Disk-Cache), **AVIF-Thumbnails**
+  per Mini-WebView (Search69-CDNs liefern AVIF unter .jpg-Endung),
   Kategorien-Videos-Umschalter, Pagination ("Weiter"), Back-Stack.
-  WebView oeffnet sich nur noch zum Abspielen - keine ANRs mehr beim
-  Bloedern durch schwere Sites.
+  WebView öffnet sich nur noch zum Abspielen - keine ANRs mehr beim
+  Blättern durch schwere Sites.
 - **Globale Suchbegriffe** (Button "Suchen" in der Site-Liste): eigene
   Begriffe einmal eingeben (eine Zeile pro Begriff) - erscheinen auf
   JEDER Site als goldene "SUCHE: ..."-Kachel im Kategorien-Raster.
@@ -42,8 +66,17 @@ Geo-Blockades. Fernbedienungs-tauglich (D-Pad-Navigation).
   (z.B. GitHub Raw, eigener Server). Format = Array aus
   `{"id","title","url"}`. Fetch + Cache unter `filesDir/sites-remote.json`;
   bei Fehler/Offline bleibt die Cache- bzw. Standardliste aktiv.
-  Leeres Feld = eingebaute 171er-Liste (169 Sites + IP-TEST/PROXY-CHECK).
-- **WebView-Player**: HTML5-Video, Desktop-User-Agent, Zoom, Zurueck-Navigation
+  Leeres Feld = eingebaute Standardliste (496 Quellen).
+- **WebView-Player** (`WebActivity`): HTML5-Video, Desktop-User-Agent,
+  Zoom, Zurueck-Navigation, PLAYER-Bridge (schwebender Button bei
+  video-Quellen), Auto-Klick auf Cookie-/Age-Walls.
+- **Werbefilter** (`NetFilter`): Ad-Host-Blockliste mit typgerechten
+  Stub-Antworten (`canRunAds`-JS, 1x1-GIF) statt leerer Bodies —
+  Anti-Adblock-Baits („Ad Blocker detected" von PopMagic & Co.)
+  werden automatisch wegeklickt (`__cumilandAdblock`).
+- **https-Upgarde**: `http://`-Seiten werden zuerst als `https://`
+  geladen (Seitenplayer verlangen Secure Context — „player needs
+  https"), bei Fehlschlag einmaliger automatischer http-Rückfall.
 - **In-App Proxy-Rotation**:
   - Laedt Free-Proxy-Listen (proxyscrape + geonode + TheSpeedX +
     proxy-list.download, socks5 + http)
