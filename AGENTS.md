@@ -359,3 +359,8 @@ site-status.json / sweep_report.py):**
 - TV-/data-Speicher: `/data` war 97% voll → `adb shell pm
   trim-caches 2000000000` vor `install -r` wenn Install mit
   „No room on allowed volumes" fehlschlägt.
+- `UpdateChecker`/`UpdateProvider` — Self-Update via GitHub-Releases:
+  Check beim App-Start (5s, einmalig pro Prozess, nur Dialog bei
+  neuem Tag) + Einstellungen → „Update pruefen ...". APK-Download in
+  cacheDir, Install via eigenem ContentProvider + REQUEST_INSTALL_PACKAGES
+  (war schon im Manifest); fehlt Unknown-Sources → Settings-Intent.
