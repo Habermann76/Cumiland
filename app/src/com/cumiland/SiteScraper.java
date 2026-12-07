@@ -68,6 +68,11 @@ public class SiteScraper {
             "(?i)\\.(mp4|webm|m3u8|jpg|jpeg|png|gif|webp)(\\?|#|$)");
     private static final Pattern STRIP_TAGS = Pattern.compile("<[^>]+>");
     private static final Pattern WS = Pattern.compile("\\s+");
+    // UI-Muell-Titel: reine Qualitaets-Chips ("1080p", "1440p CC") -
+    // tauchen als Filter-Leiste mit Bild auf (xvideos u.a.)
+    private static final Pattern JUNK_TITLE = Pattern.compile(
+            "(?i)^\\s*(\\d{3,4}\\s?p|4\\s?k|8\\s?k|uhd|fhd|hd|sd)\\s*"
+                    + "(cc|sub|dub|hdr|60fps)?\\s*$");
 
     private static final int MAX_CATEGORIES = 40;
     private static final int MAX_VIDEOS = 80;
@@ -389,6 +394,10 @@ public class SiteScraper {
                 : (text.isEmpty() ? (alt == null ? "" : alt.trim()) : text);
         if (title.isEmpty()) return null;
         if (title.length() > 140) title = title.substring(0, 140);
+        // Reine UI-Labels (Qualitaets-Chips, Site-Logo) sind keine Videos
+        if (JUNK_TITLE.matcher(title).matches()) return null;
+        String brand = brandOf(basePage);
+        if (brand != null && title.equalsIgnoreCase(brand)) return null;
 
         Video v = new Video();
         v.title = title;
@@ -397,6 +406,20 @@ public class SiteScraper {
             try { v.thumbUrl = resolve(basePage, thumb); } catch (Exception ignored) {}
         }
         return v;
+    }
+
+    /** Erster Domain-Bestandteil als "Marke" (xvideos.com -> xvideos). */
+    private static String brandOf(String pageUrl) {
+        try {
+            String h = new java.net.URL(pageUrl).getHost();
+            if (h == null) return null;
+            h = h.toLowerCase(java.util.Locale.US);
+            if (h.startsWith("www.")) h = h.substring(4);
+            if (h.startsWith("m.")) h = h.substring(2);
+            int dot = h.indexOf('.');
+            String brand = dot > 0 ? h.substring(0, dot) : h;
+            return brand.length() >= 4 ? brand : null;
+        } catch (Exception e) { return null; }
     }
 
     private static String cleanText(String s) {
