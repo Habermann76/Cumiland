@@ -44,6 +44,13 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
 - `SiteActivity` — Kodi-Style Raster: Kategorien/Videos-Umschaltung,
   History-Stack mit Modus, Global-Suchbegriffe als Kategorie-Kacheln,
   Auto-Modus (Geo-Block → Proxy/VPN), OVPN-Remote-API.
+  Seiten-Prefetch (`prefetchNext`/`appendMode`): die Folge-Seite wird
+  still geholt und direkt AN die Liste angehängt (Dedupe per pageUrl),
+  max. 3 Auto-Anhänge pro Kontext (`silentAppends`), danach nur noch
+  manuell per „Weiter laden" (häng t ebenfalls an). Status zeigt
+  „N+ Videos" solange `nextUrl` existiert. `promptSearch`: EditText +
+  Dropdown-Liste (Site-Kategorien, User-Suchbegriffe, Popular-Tags);
+  Langdrück auf User-Begriff löscht ihn (`UserStore.removeSearchTerm`).
 - `SiteScraper` — HTML-Scraping (kein WebView), Such-Templates
   (`stpl_<url>` in SharedPreferences), Kategorie/Nav-Filter
   (Wortgrenzen! „Homemade" darf nicht blockiert werden),
