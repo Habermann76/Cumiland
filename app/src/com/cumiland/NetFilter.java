@@ -26,6 +26,7 @@ public class NetFilter {
             "media.net", "adform.net", "adtech.com",
             // Adult-Ad-Netzwerke (Popup/Malvertising-Quellen)
             "trafficjunky.com", "trafficjunky.net", "exoclick.com",
+            "magsrv.com", "pemsrv.com",
             "trafficfactory.com", "adsterra.com", "juicyads.com",
             "hilltopads.net", "popads.net", "popcash.net", "propellerads.com",
             "twinred.com", "advertica.com", "adnium.com", "plugrush.com",
