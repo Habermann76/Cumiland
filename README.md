@@ -113,6 +113,18 @@ Wiedergabe).
 - **DNS**: hev `mapdns` (Fake-IP 100.64.0.0/10, Resolver 198.18.0.2) loest
   Domains remote ueber den Proxy auf - noetig weil SOCKS5-UDP auf free
   Proxies nicht verfuegbar ist.
+- **Self-Update** (`UpdateChecker` + `UpdateProvider`): automatischer
+  Check gegen das neueste GitHub-Release beim App-Start (einmalig,
+  nur Dialog wenn eine neue Version existiert) und jederzeit manuell
+  ueber Einstellungen → „Update pruefen ...". Download + Installation
+  komplett in der App — kein Browser/Dateimanager noetig. Einmalig
+  ist „Unbekannte Apps installieren" zu erlauben.
+
+## Was ist neu in 0.1.9
+
+- **Update-System:** siehe Self-Update oben — Check beim Start plus
+  Button in den Einstellungen, mit Fortschrittsanzeige und direktem
+  System-Install.
 
 ## Build
 
