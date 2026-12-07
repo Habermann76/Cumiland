@@ -1130,7 +1130,7 @@ public class SiteActivity extends Activity {
                 android.webkit.WebView w = ensureThumbWebView(cell);
                 if (!v.thumbUrl.equals(w.getTag())) {
                     w.setTag(v.thumbUrl);
-                    w.loadUrl(v.thumbUrl);
+                    AvifThumbs.loadThumb(w, v.thumbUrl);
                 }
             } else {
                 iv = ensureThumbImage(cell);
@@ -1178,12 +1178,7 @@ public class SiteActivity extends Activity {
             View h0 = cell.getChildAt(0);
             if (h0 instanceof android.webkit.WebView) return (android.webkit.WebView) h0;
             cell.removeViewAt(0);
-            android.webkit.WebView w = new android.webkit.WebView(SiteActivity.this);
-            w.setBackgroundColor(C_PANEL);
-            android.webkit.WebSettings ws = w.getSettings();
-            ws.setJavaScriptEnabled(false);
-            ws.setMediaPlaybackRequiresUserGesture(true);
-            w.setScrollContainer(false);
+            AvifThumbs.PassWebView w = new AvifThumbs.PassWebView(SiteActivity.this);
             cell.addView(w, 0, new LinearLayout.LayoutParams(
                     LinearLayout.LayoutParams.MATCH_PARENT, thumbH()));
             return w;
@@ -1212,7 +1207,7 @@ public class SiteActivity extends Activity {
                             if (cell.getChildAt(0) == iv) {
                                 android.webkit.WebView w = ensureThumbWebView(cell);
                                 w.setTag(key);
-                                w.loadUrl(key);
+                                AvifThumbs.loadThumb(w, key);
                             }
                         });
                         return;

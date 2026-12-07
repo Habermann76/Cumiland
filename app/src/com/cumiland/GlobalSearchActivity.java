@@ -300,7 +300,7 @@ public class GlobalSearchActivity extends Activity {
                     // AVIF-CDN: Mini-WebView rendert das Bild direkt
                     android.webkit.WebView wv = thumbWebView();
                     wv.setTag(v.thumbUrl);
-                    wv.loadUrl(v.thumbUrl);
+                    AvifThumbs.loadThumb(wv, v.thumbUrl);
                     cell.addView(wv, new LinearLayout.LayoutParams(w, hh));
                 } else {
                     ImageView iv = new ImageView(this);
@@ -346,14 +346,8 @@ public class GlobalSearchActivity extends Activity {
 
     // ---------- Thumbnails ----------
 
-    private android.webkit.WebView thumbWebView() {
-        android.webkit.WebView w = new android.webkit.WebView(this);
-        w.setBackgroundColor(C_PANEL);
-        android.webkit.WebSettings ws = w.getSettings();
-        ws.setJavaScriptEnabled(false);
-        ws.setMediaPlaybackRequiresUserGesture(true);
-        w.setScrollContainer(false);
-        return w;
+    private AvifThumbs.PassWebView thumbWebView() {
+        return new AvifThumbs.PassWebView(this);
     }
 
     /** ImageView-Zelle nachtraeglich in WebView-Zelle umbauen (AVIF-Fund). */
@@ -366,7 +360,7 @@ public class GlobalSearchActivity extends Activity {
         cell.removeView(iv);
         android.webkit.WebView wv = thumbWebView();
         wv.setTag(url);
-        wv.loadUrl(url);
+        AvifThumbs.loadThumb(wv, url);
         cell.addView(wv, 0, new LinearLayout.LayoutParams(w, hh));
     }
 
