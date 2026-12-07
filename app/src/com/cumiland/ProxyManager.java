@@ -208,6 +208,13 @@ public class ProxyManager {
         }
     }
 
+    /** Konkreten Proxy (aus Liste oder Custom-Eingabe) als aktiv setzen. */
+    public synchronized void setActive(Proxy p) {
+        if (p == null) return;
+        active = p;
+        saveActive();
+    }
+
     /** Vom Relay aufgerufen: Verbindung ueber diesen Proxy ist fehlgeschlagen. */
     public synchronized void reportFailure(Proxy p) {
         if (p != null) p.fails++;

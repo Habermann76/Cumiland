@@ -288,6 +288,60 @@ public class MainActivity extends Activity {
     }
 
     /** Dialog fuer eigene/bezahlte Proxies (eine Zeile pro Proxy). */
+    /** Proxy-Dropdown: eigene (paid) zuerst, dann getestete Free-Proxies. */
+    private void pickProxy() {
+        pm.ensureLoaded();
+        List<ProxyManager.Proxy> all = new ArrayList<>();
+        java.util.Set<String> seen = new java.util.LinkedHashSet<>();
+        for (ProxyManager.Proxy p : pm.getManual())
+            if (seen.add(p.key())) all.add(p);
+        List<ProxyManager.Proxy> work = new ArrayList<>(pm.getWorking());
+        java.util.Collections.sort(work, new java.util.Comparator<ProxyManager.Proxy>() {
+            public int compare(ProxyManager.Proxy a, ProxyManager.Proxy b) {
+                return Long.compare(a.ms <= 0 ? Long.MAX_VALUE : a.ms,
+                                    b.ms <= 0 ? Long.MAX_VALUE : b.ms);
+            }
+        });
+        for (ProxyManager.Proxy p : work)
+            if (seen.add(p.key())) all.add(p);
+        final ProxyManager.Proxy act = pm.getActive();
+        if (all.isEmpty()) {
+            Toast.makeText(this, "Keine Proxies - Listen werden geladen", Toast.LENGTH_SHORT).show();
+            pm.refreshAsync();
+            return;
+        }
+        final int cap = Math.min(all.size(), 60);
+        final List<ProxyManager.Proxy> shown = all.subList(0, cap);
+        String[] names = new String[cap + 3];
+        for (int i = 0; i < cap; i++) {
+            ProxyManager.Proxy p = shown.get(i);
+            boolean isAct = act != null && act.key().equals(p.key());
+            names[i] = (isAct ? "● " : "   ") + p.label()
+                    + (p.manual ? " (eigen)" : " (" + p.ms + "ms)")
+                    + (isAct ? " (aktiv)" : "");
+        }
+        names[cap] = "Proxies neu laden";
+        names[cap + 1] = "Eigene / Paid-Proxies eintragen ...";
+        names[cap + 2] = "Abbrechen";
+        new AlertDialog.Builder(this)
+                .setTitle("Proxy waehlen (" + pm.getWorking().size() + " bereit)")
+                .setItems(names, (d, w) -> {
+                    if (w < cap) {
+                        pm.setActive(shown.get(w));
+                        Toast.makeText(this, "Proxy: " + shown.get(w).label(),
+                                Toast.LENGTH_SHORT).show();
+                        refreshStatus();
+                    } else if (w == cap) {
+                        pm.refreshAsync();
+                        Toast.makeText(this, "Proxy-Listen werden neu geladen",
+                                Toast.LENGTH_SHORT).show();
+                    } else if (w == cap + 1) {
+                        editProxies();
+                    }
+                })
+                .show();
+    }
+
     private void editProxies() {
         final EditText et = new EditText(this);
         et.setText(pm.getCustomProxiesText());
@@ -559,6 +613,7 @@ public class MainActivity extends Activity {
         String[] items = {
                 vpnRunning ? "Proxy: AN  (ausschalten)" : "Proxy: AUS  (einschalten)",
                 "Proxy wechseln",
+                "Proxy waehlen ...",
                 "Proxies neu laden",
                 "Eigene Proxies ...",
                 "Externer Player ...",
@@ -583,22 +638,23 @@ public class MainActivity extends Activity {
                             ProxyManager.Proxy ap = pm.getActive();
                             Toast.makeText(this, "neuer Proxy: " + (ap != null ? ap.label() : "keiner"), Toast.LENGTH_SHORT).show();
                             break;
-                        case 2:
+                        case 2: pickProxy(); break;
+                        case 3:
                             pm.refreshAsync();
                             Toast.makeText(this, "Proxy-Listen werden neu geladen", Toast.LENGTH_SHORT).show();
                             break;
-                        case 3: editProxies(); break;
-                        case 4: pickExternalPlayer(); break;
-                        case 5: pickVideoPlayer(); break;
-                        case 6: editSitesUrl(); break;
-                        case 7: ovpnMenu(); break;
-                        case 8: pickAutoMode(); break;
-                        case 9: pickAutoCountry(); break;
-                        case 10: opalMenu(); break;
-                        case 11: pickLanguage(); break;
-                        case 12: editSearchTerms(); break;
-                        case 13: checkSiteStatuses(); break;
-                        case 14: DonateDialog.show(this); break;
+                        case 4: editProxies(); break;
+                        case 5: pickExternalPlayer(); break;
+                        case 6: pickVideoPlayer(); break;
+                        case 7: editSitesUrl(); break;
+                        case 8: ovpnMenu(); break;
+                        case 9: pickAutoMode(); break;
+                        case 10: pickAutoCountry(); break;
+                        case 11: opalMenu(); break;
+                        case 12: pickLanguage(); break;
+                        case 13: editSearchTerms(); break;
+                        case 14: checkSiteStatuses(); break;
+                        case 15: DonateDialog.show(this); break;
                     }
                 })
                 .show();
@@ -680,6 +736,7 @@ public class MainActivity extends Activity {
         boolean cfg = OpalManager.isConfigured(this);
         String[] items = {
                 "Status / Test ...",
+                "VPN-Tunnel waehlen ...",
                 cfg ? "Passwort ändern ..." : "Passwort setzen ...",
                 "Router-Adresse: " + OpalManager.getHost(this),
                 "Was ist Opal? (GL.iNet-Modelle) ...",
@@ -689,9 +746,10 @@ public class MainActivity extends Activity {
                 .setTitle("Opal Router (GL.iNet)")
                 .setItems(items, (d, which) -> {
                     if (which == 0) opalStatus();
-                    else if (which == 1) opalPassword();
-                    else if (which == 2) opalHost();
-                    else if (which == 3) infoOpal();
+                    else if (which == 1) opalPick();
+                    else if (which == 2) opalPassword();
+                    else if (which == 3) opalHost();
+                    else if (which == 4) infoOpal();
                     else infoVpn();
                 })
                 .setNegativeButton("Abbrechen", null)
@@ -812,6 +870,104 @@ public class MainActivity extends Activity {
                 op.restoreTunnel();
             }
         }, "opal-status").start();
+    }
+
+    /** Opal: Tunnel holen, Exit-Kandidaten auflisten, Auswahl anwenden. */
+    private void opalPick() {
+        if (!OpalManager.isConfigured(this)) {
+            Toast.makeText(this, "Erst Opal-Passwort setzen", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        Toast.makeText(this, "Opal: verbinde mit Router ...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            final OpalManager op = new OpalManager(this);
+            final int[] tidBox = {-1};
+            final int[] viaBox = {-1, -1};
+            final List<OpalManager.ExitCandidate> cands = new ArrayList<>();
+            try {
+                JSONArray tunnels = op.tunnels();
+                JSONObject tun = null;
+                for (int i = 0; i < tunnels.length(); i++) {
+                    JSONObject t = tunnels.optJSONObject(i);
+                    if (t == null) continue;
+                    if (tun == null || t.optBoolean("enabled")) tun = t;
+                    if (t.optBoolean("enabled")) break;
+                }
+                if (tun == null) throw new Exception("kein VPN-Tunnel auf dem Router");
+                tidBox[0] = tun.optInt("tunnel_id", -1);
+                JSONObject via = tun.optJSONObject("via");
+                if (via != null && "openvpn".equals(via.optString("type", ""))) {
+                    viaBox[0] = via.optInt("group_id", -1);
+                    viaBox[1] = via.optInt("client_id", -1);
+                }
+                cands.addAll(op.collectCandidates(AutoGeo.getCountry(this), tidBox[0]));
+            } catch (Exception e) {
+                final String m = e.getMessage() != null ? e.getMessage() : "Fehler";
+                ui.post(() -> Toast.makeText(this, "Opal: " + m, Toast.LENGTH_LONG).show());
+                return;
+            }
+            if (cands.isEmpty()) {
+                ui.post(() -> Toast.makeText(this,
+                        "Opal: keine OVPN-Exits gefunden", Toast.LENGTH_LONG).show());
+                return;
+            }
+            ui.post(() -> {
+                final int tid = tidBox[0];
+                final int vg = viaBox[0], vc = viaBox[1];
+                String[] names = new String[cands.size()];
+                for (int i = 0; i < cands.size(); i++) {
+                    OpalManager.ExitCandidate cc = cands.get(i);
+                    boolean active = cc.groupId == vg && cc.clientId == vc;
+                    names[i] = (active ? "● " : "") + cc.label()
+                            + (active ? " (aktiv)" : "");
+                }
+                new AlertDialog.Builder(this)
+                        .setTitle("Opal: Exit waehlen")
+                        .setItems(names, (d, w) -> applyOpalCandidate(op, cands.get(w)))
+                        .setNeutralButton("Tunnel aus", (d, w) -> opalTunnelOff(op, tid))
+                        .setNegativeButton("Abbrechen", null)
+                        .show();
+            });
+        }, "opal-pick").start();
+    }
+
+    /** Gewaehlten Opal-Exit setzen + Tunnel toggeln + Status pruefen. */
+    private void applyOpalCandidate(final OpalManager op, final OpalManager.ExitCandidate c) {
+        Toast.makeText(this, "Opal: verbinde " + c.name + " ...", Toast.LENGTH_SHORT).show();
+        new Thread(() -> {
+            boolean ok = false;
+            try {
+                op.setTunnelViaOpenVpn(c.tunnelId, c.groupId, c.clientId);
+                op.setTunnelEnabled(c.tunnelId, false);
+                Thread.sleep(2500);
+                op.setTunnelEnabled(c.tunnelId, true);
+                long deadline = System.currentTimeMillis() + 35000;
+                while (System.currentTimeMillis() < deadline) {
+                    JSONArray st = op.vpnStatus();
+                    for (int i = 0; i < st.length(); i++) {
+                        JSONObject t = st.optJSONObject(i);
+                        if (t != null && t.optInt("tunnel_id", -1) == c.tunnelId
+                                && t.optInt("status", 0) == 1) { ok = true; break; }
+                    }
+                    if (ok) break;
+                    Thread.sleep(1500);
+                }
+            } catch (Exception e) { /* ok bleibt false */ }
+            final boolean up = ok;
+            ui.post(() -> Toast.makeText(this,
+                    up ? "Opal verbunden: " + c.name : "Opal: " + c.name + " fehlgeschlagen",
+                    Toast.LENGTH_LONG).show());
+            op.restoreTunnel();
+        }, "opal-apply").start();
+    }
+
+    private void opalTunnelOff(final OpalManager op, final int tid) {
+        new Thread(() -> {
+            try { op.setTunnelEnabled(tid, false); } catch (Exception ignored) {}
+            op.restoreTunnel();
+            ui.post(() -> Toast.makeText(this, "Opal-Tunnel aus",
+                    Toast.LENGTH_SHORT).show());
+        }, "opal-off").start();
     }
 
     /** Land fuer Auto-Proxy/-VPN waehlen. */
