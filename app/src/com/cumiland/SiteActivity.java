@@ -854,39 +854,57 @@ public class SiteActivity extends Activity {
         et.setText(preset);
         et.setHint("Suchbegriff (wird global gespeichert)");
         et.setSingleLine(true);
+        et.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         et.setPadding(pad, pad, pad, pad);
 
         // Begriffe: Site-Kategorien zuerst (relevant), dann User- und
         // Popular-Tags - dedupliziert, max. 60 Eintraege
-        final List<String> terms = new ArrayList<>();
+        final List<String> allTerms = new ArrayList<>();
         final java.util.Set<String> seen = new java.util.HashSet<>();
         final java.util.Set<String> userTerms = new java.util.HashSet<>();
-        for (SiteScraper.Category c : cats) addTerm(terms, seen, userTerms, c.name, false);
-        for (String t : UserStore.getSearchTerms(this)) addTerm(terms, seen, userTerms, t, true);
-        for (String t : GlobalSearchActivity.POPULAR) addTerm(terms, seen, userTerms, t, false);
+        for (SiteScraper.Category c : cats) addTerm(allTerms, seen, userTerms, c.name, false);
+        for (String t : UserStore.getSearchTerms(this)) addTerm(allTerms, seen, userTerms, t, true);
+        for (String t : GlobalSearchActivity.POPULAR) addTerm(allTerms, seen, userTerms, t, false);
 
+        // Sichtbare Liste = gefilterte Sicht auf allTerms (Live-Filter)
+        final List<String> terms = new ArrayList<>(allTerms);
         final android.widget.ListView lv = new android.widget.ListView(this);
-        final android.widget.ArrayAdapter<String> ad =
-                new android.widget.ArrayAdapter<>(this,
-                        android.R.layout.simple_list_item_1, terms);
+        final TermAdapter ad = new TermAdapter(this, terms);
         lv.setAdapter(ad);
-        int lh = (int) (220 * getResources().getDisplayMetrics().density);
+        int lh = (int) (300 * getResources().getDisplayMetrics().density);
         lv.setLayoutParams(new LinearLayout.LayoutParams(
                 LinearLayout.LayoutParams.MATCH_PARENT, lh));
-        lv.setOnItemClickListener((p, v, pos, id) -> et.setText(terms.get(pos)));
+        // Klick = SOFORT suchen (kein Umweg ueber den Button),
+        // halten = eigenen gespeicherten Begriff loeschen
+        // Dialog-Referenz, damit ein Listen-Klick ihn schliessen kann
+        final android.app.AlertDialog[] dlg = new android.app.AlertDialog[1];
+        lv.setOnItemClickListener((p, v, pos, id) -> {
+            if (dlg[0] != null) dlg[0].dismiss();
+            loadSearch(terms.get(pos));
+        });
         lv.setOnItemLongClickListener((p, v, pos, id) -> {
             String t = terms.get(pos);
             if (!userTerms.contains(t.toLowerCase())) return false;
             UserStore.removeSearchTerm(this, t);
             searchTerms.clear();
             searchTerms.addAll(UserStore.getSearchTerms(this));
+            allTerms.remove(t);
             terms.remove(pos);
             userTerms.remove(t.toLowerCase());
-            ad.notifyDataSetChanged();
+            refilter(et, allTerms, terms, ad);
             Toast.makeText(this, "Suchbegriff \"" + t + "\" geloescht",
                     Toast.LENGTH_SHORT).show();
             return true;
+        });
+
+        // Live-Filter: Tippen filtert die Liste sofort
+        et.addTextChangedListener(new android.text.TextWatcher() {
+            public void beforeTextChanged(CharSequence s, int a, int b, int c) {}
+            public void onTextChanged(CharSequence s, int a, int b, int c) {}
+            public void afterTextChanged(android.text.Editable s) {
+                refilter(et, allTerms, terms, ad);
+            }
         });
 
         LinearLayout box = new LinearLayout(this);
@@ -895,16 +913,52 @@ public class SiteActivity extends Activity {
         box.addView(et);
         box.addView(lv);
 
-        new android.app.AlertDialog.Builder(this)
+        android.app.AlertDialog.Builder b = new android.app.AlertDialog.Builder(this)
                 .setTitle("Auf " + (siteTitle == null ? "Site" : siteTitle) + " suchen")
-                .setMessage("Klick = Begriff uebernehmen, halten = eigenen Begriff loeschen. Wird global gespeichert.")
+                .setMessage("Begriff antippen = sofort suchen. Halten = eigenen Begriff loeschen.")
                 .setView(box)
                 .setPositiveButton("Suchen", (d, w) -> {
                     String t = et.getText().toString().trim();
                     if (!t.isEmpty()) loadSearch(t);
                 })
-                .setNegativeButton("Abbrechen", null)
-                .show();
+                .setNegativeButton("Abbrechen", null);
+        dlg[0] = b.create();
+        dlg[0].show();
+    }
+
+    /** Liste auf den aktuellen Eingabetext filtern (live). */
+    private static void refilter(android.widget.EditText et,
+                                 List<String> all, List<String> vis,
+                                 TermAdapter ad) {
+        String q = et.getText().toString().trim().toLowerCase();
+        vis.clear();
+        if (q.isEmpty()) vis.addAll(all);
+        else for (String t : all)
+            if (t.toLowerCase().contains(q)) vis.add(t);
+        ad.notifyDataSetChanged();
+    }
+
+    /** Groessere, TV-lesbare Listenzeilen fuer den Suchdialog. */
+    private static class TermAdapter
+            extends android.widget.ArrayAdapter<String> {
+        TermAdapter(android.content.Context ctx, List<String> items) {
+            super(ctx, android.R.layout.simple_list_item_1, items);
+        }
+        @Override
+        public android.view.View getView(int pos, android.view.View cv,
+                                         android.view.ViewGroup parent) {
+            android.view.View v = super.getView(pos, cv, parent);
+            if (v instanceof android.widget.TextView) {
+                android.widget.TextView tv = (android.widget.TextView) v;
+                tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 19);
+                int p = (int) (14 * getContext().getResources()
+                        .getDisplayMetrics().density);
+                tv.setPadding(p, p / 2, p, p / 2);
+                tv.setMinHeight((int) (46 * getContext().getResources()
+                        .getDisplayMetrics().density));
+            }
+            return v;
+        }
     }
 
     private static void addTerm(List<String> terms, java.util.Set<String> seen,
