@@ -31,7 +31,7 @@ public class DonateDialog {
     private static final String KOFI_URL = "https://ko-fi.com/Habermann76";
 
     private static final String PURPOSE =
-            "Cumiland 0.1.5 - der universelle Werkzeugkasten fuer "
+            "Cumiland 0.1.6 - der universelle Werkzeugkasten fuer "
             + "sanfte Handentspannung.\n\n"
             + "Man liest ja ueberall, man solle 5x pro Woche 'abspritzen', "
             + "um Hoden- und Prostatakrebs vorzubeugen. Diese App ist der "
