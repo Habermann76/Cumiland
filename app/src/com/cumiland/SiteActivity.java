@@ -83,6 +83,8 @@ public class SiteActivity extends Activity {
     private SiteScraper.Result prefetched;
     private String prefetchedUrl;
     private String prefetchingUrl;
+    private boolean appendMode; // naechstes applyResult = anhängen
+    private int silentAppends;  // Auto-Anhänge (max. 3 pro Kontext)
     private String currentLabel = "";
     private String lastTemplate; // Such-Template der aktuellen Site
     private boolean forceVideos; // "Alle Videos"-Kachel: Modus explizit setzen
@@ -421,9 +423,20 @@ public class SiteActivity extends Activity {
         boolean viaAuto = autoAttempts > 0;
         autoAttempts = 0;
         autoTriedDirect = false;
-        cats.clear(); cats.addAll(r.categories);
-        videos.clear(); videos.addAll(r.videos);
+        if (appendMode) {
+            // "Weiter laden"/Prefetch: Videos ANHAENGEN statt ersetzen
+            // (Dedupe per pageUrl), Kategorien/Modus bleiben
+            java.util.LinkedHashSet<String> seen = new java.util.LinkedHashSet<>();
+            for (SiteScraper.Video v : videos) seen.add(v.pageUrl);
+            for (SiteScraper.Video v : r.videos)
+                if (seen.add(v.pageUrl)) videos.add(v);
+        } else {
+            cats.clear(); cats.addAll(r.categories);
+            videos.clear(); videos.addAll(r.videos);
+        }
         nextUrl = r.nextUrl;
+        if (appendMode) silentAppends++; else silentAppends = 0;
+        appendMode = false;
         prefetchNext();
         currentLabel = label;
         if (r.searchTemplate != null) {
@@ -452,7 +465,11 @@ public class SiteActivity extends Activity {
             UserStore.setSiteMethod(this, siteId,
                     "webscrape".equals(r.error) ? "ws" : (viaAuto ? "geo" : "scrape"));
         }
-        statusView.setText(label + " | " + videos.size() + " Videos, " + cats.size() + " Kategorien"
+        statusView.setText(label + " | "
+                + (videos.isEmpty() && !cats.isEmpty()
+                    ? cats.size() + " Kategorien"
+                    : videos.size() + (nextUrl != null ? "+" : "")
+                        + " Videos, " + cats.size() + " Kategorien")
                 + (ProxyVpnService.tunnelActive ? " | VPN" : "")
                 + (r.error == null ? "" : " | Auto Web-Scrape")
                 + "\n" + shown);
@@ -829,7 +846,9 @@ public class SiteActivity extends Activity {
                 "Suche: " + term, true, SiteScraper.searchUrl(siteUrl, term, lastTemplate));
     }
 
-    /** Such-Dialog (auch als "Neue Suche" aus den Kategorie-Kacheln). */
+    /** Such-Dialog: Eingabefeld + Vorschlags-Liste (Site-Kategorien,
+     *  eigene Suchbegriffe, Popular-Tags). Klick = ins Feld uebernehmen,
+     *  lang = gespeicherten Begriff loeschen. */
     private void promptSearch(final String preset) {
         final android.widget.EditText et = new android.widget.EditText(this);
         et.setText(preset);
@@ -837,16 +856,66 @@ public class SiteActivity extends Activity {
         et.setSingleLine(true);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         et.setPadding(pad, pad, pad, pad);
+
+        // Begriffe: Site-Kategorien zuerst (relevant), dann User- und
+        // Popular-Tags - dedupliziert, max. 60 Eintraege
+        final List<String> terms = new ArrayList<>();
+        final java.util.Set<String> seen = new java.util.HashSet<>();
+        final java.util.Set<String> userTerms = new java.util.HashSet<>();
+        for (SiteScraper.Category c : cats) addTerm(terms, seen, userTerms, c.name, false);
+        for (String t : UserStore.getSearchTerms(this)) addTerm(terms, seen, userTerms, t, true);
+        for (String t : GlobalSearchActivity.POPULAR) addTerm(terms, seen, userTerms, t, false);
+
+        final android.widget.ListView lv = new android.widget.ListView(this);
+        final android.widget.ArrayAdapter<String> ad =
+                new android.widget.ArrayAdapter<>(this,
+                        android.R.layout.simple_list_item_1, terms);
+        lv.setAdapter(ad);
+        int lh = (int) (220 * getResources().getDisplayMetrics().density);
+        lv.setLayoutParams(new LinearLayout.LayoutParams(
+                LinearLayout.LayoutParams.MATCH_PARENT, lh));
+        lv.setOnItemClickListener((p, v, pos, id) -> et.setText(terms.get(pos)));
+        lv.setOnItemLongClickListener((p, v, pos, id) -> {
+            String t = terms.get(pos);
+            if (!userTerms.contains(t.toLowerCase())) return false;
+            UserStore.removeSearchTerm(this, t);
+            searchTerms.clear();
+            searchTerms.addAll(UserStore.getSearchTerms(this));
+            terms.remove(pos);
+            userTerms.remove(t.toLowerCase());
+            ad.notifyDataSetChanged();
+            Toast.makeText(this, "Suchbegriff \"" + t + "\" geloescht",
+                    Toast.LENGTH_SHORT).show();
+            return true;
+        });
+
+        LinearLayout box = new LinearLayout(this);
+        box.setOrientation(LinearLayout.VERTICAL);
+        box.setPadding(pad, pad, pad, 0);
+        box.addView(et);
+        box.addView(lv);
+
         new android.app.AlertDialog.Builder(this)
                 .setTitle("Auf " + (siteTitle == null ? "Site" : siteTitle) + " suchen")
-                .setMessage("Der Begriff wird global gespeichert und erscheint auf jeder Site als Kategorie.")
-                .setView(et)
+                .setMessage("Klick = Begriff uebernehmen, halten = eigenen Begriff loeschen. Wird global gespeichert.")
+                .setView(box)
                 .setPositiveButton("Suchen", (d, w) -> {
                     String t = et.getText().toString().trim();
                     if (!t.isEmpty()) loadSearch(t);
                 })
                 .setNegativeButton("Abbrechen", null)
                 .show();
+    }
+
+    private static void addTerm(List<String> terms, java.util.Set<String> seen,
+                                java.util.Set<String> userTerms,
+                                String t, boolean isUser) {
+        if (t == null) return;
+        t = t.trim();
+        if (t.isEmpty() || !seen.add(t.toLowerCase())) return;
+        terms.add(t);
+        if (isUser) userTerms.add(t.toLowerCase());
+        if (terms.size() >= 60) return;
     }
 
     private void toggleSiteFav() {
@@ -878,7 +947,17 @@ public class SiteActivity extends Activity {
             SiteScraper.Result r = SiteScraper.scrape(u, pm);
             ui.post(() -> {
                 prefetchingUrl = null;
-                if (r != null && r.ok) { prefetched = r; prefetchedUrl = u; }
+                if (r != null && r.ok && u.equals(nextUrl)) {
+                    prefetched = r; prefetchedUrl = u;
+                    // Still anhängen: die Videos sind schon da - keine
+                    // Wartezeit, keine Klicks. Status-Zahl wächst mit.
+                    // Max. 3 Auto-Anhänge pro Seitenkontext (API-Last!),
+                    // danach nur noch manuell per "Weiter laden".
+                    if (silentAppends < 3) {
+                        appendMode = true;
+                        applyResult(r, currentLabel, false, null);
+                    }
+                }
             });
         }, "prefetch").start();
     }
@@ -890,9 +969,11 @@ public class SiteActivity extends Activity {
             SiteScraper.Result r = prefetched;
             String u = nextUrl;
             prefetched = null; prefetchedUrl = null;
+            appendMode = true;
             applyResult(r, currentLabel + " (weiter)", true, u);
             return;
         }
+        appendMode = true;
         load(nextUrl, currentLabel + " (weiter)", true);
     }
 

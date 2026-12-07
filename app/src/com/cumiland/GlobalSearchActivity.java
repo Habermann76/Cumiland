@@ -50,7 +50,7 @@ public class GlobalSearchActivity extends Activity {
     private static final int C_ACCENT = Color.rgb(255, 105, 180);
 
     /** Beliebte Begriffe als Vorschlaege (ergänzt um UserStore-Terms). */
-    private static final String[] POPULAR = {
+    static final String[] POPULAR = {
             "milf", "teen", "anal", "asian", "latina", "big tits", "blowjob",
             "massage", "asmr", "lesbian", "pov", "creampie", "bbc", "squirt",
             "hentai", "cartoon", "massage", "compilation", "interracial"
