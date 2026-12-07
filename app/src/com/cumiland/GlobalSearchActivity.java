@@ -295,11 +295,21 @@ public class GlobalSearchActivity extends Activity {
                 cell.setOrientation(LinearLayout.VERTICAL);
                 cell.setPadding(6 * dens, 0, 6 * dens, 0);
 
-                ImageView iv = new ImageView(this);
-                iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
-                iv.setBackgroundColor(C_PANEL);
                 int w = 220 * dens, hh = 124 * dens;
-                cell.addView(iv, new LinearLayout.LayoutParams(w, hh));
+                if (AvifThumbs.isAvifHost(v.thumbUrl)) {
+                    // AVIF-CDN: Mini-WebView rendert das Bild direkt
+                    android.webkit.WebView wv = thumbWebView();
+                    wv.setTag(v.thumbUrl);
+                    wv.loadUrl(v.thumbUrl);
+                    cell.addView(wv, new LinearLayout.LayoutParams(w, hh));
+                } else {
+                    ImageView iv = new ImageView(this);
+                    iv.setScaleType(ImageView.ScaleType.CENTER_CROP);
+                    iv.setBackgroundColor(C_PANEL);
+                    iv.setTag(v.thumbUrl);
+                    loadThumb(iv, v.thumbUrl);
+                    cell.addView(iv, new LinearLayout.LayoutParams(w, hh));
+                }
 
                 TextView tt = new TextView(this);
                 tt.setText(v.title);
@@ -309,9 +319,6 @@ public class GlobalSearchActivity extends Activity {
                 tt.setEllipsize(android.text.TextUtils.TruncateAt.END);
                 tt.setPadding(2, 4, 2, 0);
                 cell.addView(tt, new LinearLayout.LayoutParams(w, ViewGroup.LayoutParams.WRAP_CONTENT));
-
-                iv.setTag(v.thumbUrl);
-                loadThumb(iv, v.thumbUrl);
 
                 final SiteScraper.Video fv = v;
                 cell.setOnClickListener(x -> {
@@ -338,6 +345,30 @@ public class GlobalSearchActivity extends Activity {
     }
 
     // ---------- Thumbnails ----------
+
+    private android.webkit.WebView thumbWebView() {
+        android.webkit.WebView w = new android.webkit.WebView(this);
+        w.setBackgroundColor(C_PANEL);
+        android.webkit.WebSettings ws = w.getSettings();
+        ws.setJavaScriptEnabled(false);
+        ws.setMediaPlaybackRequiresUserGesture(true);
+        w.setScrollContainer(false);
+        return w;
+    }
+
+    /** ImageView-Zelle nachtraeglich in WebView-Zelle umbauen (AVIF-Fund). */
+    private void swapToWebView(final ImageView iv, final String url) {
+        if (!(iv.getParent() instanceof LinearLayout)) return;
+        LinearLayout cell = (LinearLayout) iv.getParent();
+        if (cell.getChildCount() < 2 || cell.getChildAt(0) != iv) return;
+        int w = iv.getWidth() > 0 ? iv.getWidth() : (int) (220 * getResources().getDisplayMetrics().density);
+        int hh = iv.getHeight() > 0 ? iv.getHeight() : (int) (124 * getResources().getDisplayMetrics().density);
+        cell.removeView(iv);
+        android.webkit.WebView wv = thumbWebView();
+        wv.setTag(url);
+        wv.loadUrl(url);
+        cell.addView(wv, 0, new LinearLayout.LayoutParams(w, hh));
+    }
 
     private void loadThumb(final ImageView iv, final String url) {
         if (url == null || url.isEmpty()) return;
@@ -378,7 +409,13 @@ public class GlobalSearchActivity extends Activity {
                         }
                     }
                     if (bmp != null) { MEM_CACHE.put(key, bmp); diskPut(key, bmp); }
-                    else android.util.Log.w("Cumiland", "gthumb decode-null: " + key);
+                    else if (AvifThumbs.isAvifHost(key)) {
+                        // Host gerade als AVIF erkannt -> Zelle umbauen
+                        final ImageView fiv = iv;
+                        ui.post(() -> swapToWebView(fiv, key));
+                    } else {
+                        android.util.Log.w("Cumiland", "gthumb decode-null: " + key);
+                    }
                 } catch (Exception e) {
                     android.util.Log.w("Cumiland", "gthumb ex (" + e.getClass().getSimpleName()
                             + " " + e.getMessage() + "): " + key);
