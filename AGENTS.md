@@ -138,6 +138,11 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
   kann (Maus-Klick unmöglich!) und OK-Klick unzuverlässig ist.
 - `GlobalSearchActivity` — parallele Suche über alle Sites (16 Threads),
   Trefferzahlen pro Anbieter, Vorschau-Thumbnails, Suchbegriffe.
+  Seiten-Prefetch: nach dem Rendern lädt ein 6-Thread-Pool die
+  Folge-Seite jeder Treffer-Site (`SiteHit.next`); „mehr laden >>"
+  pro Anbieter zeigt erst den Rest der Seite (12er-Schritte), dann
+  die gecachte Folge-Seite, Lookahead-Kette via `prefetchHit` —
+  nie mehr als 1 Seite pro Site gleichzeitig.
 - `ApkProvider`/`AppCatalog` — APK-Download (eigener HTTP-Download mit
   Fortschritt) + kuratierte/Live-Player- & OVPN-Client-Kataloge
   (TechDoctorUK/DocSquiffy-Quellen).
