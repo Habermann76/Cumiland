@@ -57,6 +57,16 @@ Wiedergabe).
   ({q}-Platzhalter) oder Fallback-Patterns (?s=, /search/, ?q=).
   Jeder ueber den "Suche"-Button getätigte Begriff wird automatisch
   global gespeichert.
+- **Site-uebergreifende Suche** (`GlobalSearchActivity`): ein Begriff
+  wird parallel auf allen Sites gesucht (16 Threads), Trefferzahlen
+  und Vorschau-Thumbnails pro Anbieter. **Seiten-Prefetch**: nach dem
+  Rendern laedt ein 6-Thread-Pool die Folge-Seite jeder
+  Treffer-Quell-Site im Hintergrund vor (Lookahead=1, nie mehr als
+  ~6 gleichzeitige Requests - TV- und Quell-freundlich). Pro Anbieter
+  ein „mehr laden >>"-Button: zeigt zuerst den Rest der aktuellen
+  Seite, dann die gecachte Folge-Seite sofort; die naechste Seite
+  wird still nachgeladen (Kette). Titel, Beschreibungen und
+  Suchergebnisse blättern sich so ohne Wartezeiten durch.
 - **Favoriten** (wie bei Cumination):
   - Sites: "Fav"-Button in der Site-Ansicht
   - Videos: Lang-Druck (OK-Taste halten) auf ein Video im Raster

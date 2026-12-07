@@ -5,3 +5,15 @@ sweep_*results*.json
 sweep_one.json
 sweep_test.json
 sweep_sites.json
+sweep_all.json
+sweep_tna.json
+sweep_all_log.txt
+status_check*.json
+
+# Build-Artefakte / lokale Toolchain (nicht committen!)
+android-sdk/
+out/
+cmdtools.zip
+cumination-src/
+easysstun/
+/sites.json

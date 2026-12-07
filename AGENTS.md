@@ -189,7 +189,7 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
   sonst frisst ENTER den Umbruch (MultiLine-Falle, passierte bei
   MainActivity-Suchfeld).
 
-## Entwicklungsstand (Stand 2026-12-07, Search69-Integration)
+## Entwicklungsstand (Stand 2026-12-07, v0.1.7)
 
 **Search69 (69search.com/api/v1) — Meta-Index, 324 Quellen:**
 - `/api/v1/sites` → `{groups:{name:[{website,logo}]}}` (14 Gruppen);
