@@ -74,7 +74,14 @@ public class GlobalSearchActivity extends Activity {
         Site site;
         int count;                 // Videos auf erster Trefferseite
         boolean more;              // nextUrl vorhanden -> mehr Seiten
-        List<SiteScraper.Video> vids = new ArrayList<>();
+        String nextUrl;
+        List<SiteScraper.Video> vids = new ArrayList<>();    // Seite 1 (alle)
+        List<SiteScraper.Video> pending = new ArrayList<>(); // geholt, noch nicht gezeigt
+        volatile SiteScraper.Result next;  // im Hintergrund vorgegelaedene naechste Seite
+        volatile boolean fetching;
+        LinearLayout rowView;      // Vorschau-Row fuer "mehr laden"
+        TextView moreBtn;
+        TextView headView;
     }
 
     @Override
@@ -240,7 +247,10 @@ public class GlobalSearchActivity extends Activity {
                         h.site = s;
                         h.count = r.videos.size();
                         h.more = r.nextUrl != null;
-                        h.vids.addAll(r.videos.subList(0, Math.min(4, r.videos.size())));
+                        h.nextUrl = r.nextUrl;
+                        h.vids.addAll(r.videos);
+                        h.pending.addAll(r.videos.subList(
+                                Math.min(4, r.videos.size()), r.videos.size()));
                         hits.add(h);
                     }
                 } catch (Exception ignored) {}
@@ -278,20 +288,137 @@ public class GlobalSearchActivity extends Activity {
             // Header: Anbietername - Anzahl
             TextView hd = new TextView(this);
             hd.setText(h.site.title + "  -  " + h.count + (h.more ? "+" : "") + " Treffer");
+            h.headView = hd;
             hd.setTextColor(C_ACCENT);
             hd.setTextSize(16);
             hd.setTypeface(null, android.graphics.Typeface.BOLD);
             hd.setPadding(0, 16 * dens, 0, 6 * dens);
             results.addView(hd);
 
-            // Vorschau-Reihe (max. 4 Daumen)
+            // Vorschau-Reihe (max. 4 Daumen, Rest per "mehr laden")
             HorizontalScrollView hsv = new HorizontalScrollView(this);
             hsv.setHorizontalScrollBarEnabled(false);
             LinearLayout row = new LinearLayout(this);
             row.setOrientation(LinearLayout.HORIZONTAL);
+            h.rowView = row;
 
-            for (SiteScraper.Video v : h.vids) {
-                LinearLayout cell = new LinearLayout(this);
+            for (int i = 0; i < Math.min(4, h.vids.size()); i++) {
+                addVidCell(row, h.vids.get(i), h, dens);
+            }
+            hsv.addView(row);
+            results.addView(hsv);
+
+            if (h.more || !h.pending.isEmpty()) {
+                TextView mb = new TextView(this);
+                mb.setText("mehr laden  >>");
+                mb.setTextColor(C_ACCENT);
+                mb.setTextSize(13);
+                mb.setPadding(0, 4 * dens, 0, 10 * dens);
+                mb.setFocusable(true);
+                mb.setOnFocusChangeListener((vw, has) ->
+                        vw.setBackgroundColor(has ? Color.argb(130, 80, 80, 110) : Color.TRANSPARENT));
+                mb.setOnClickListener(v -> expandHit(h));
+                h.moreBtn = mb;
+                results.addView(mb);
+                updateMoreBtn(h);
+            }
+        }
+        prefetchHits(hits);
+    }
+
+    private void updateMoreBtn(SiteHit h) {
+        if (h.moreBtn == null) return;
+        boolean hasMore = !h.pending.isEmpty() || h.next != null
+                || h.nextUrl != null || h.fetching;
+        h.moreBtn.setVisibility(hasMore ? View.VISIBLE : View.GONE);
+        h.moreBtn.setText(h.fetching ? "laedt ..."
+                : (!h.pending.isEmpty() ? "mehr laden  >>" : "Seite nachladen  >>"));
+    }
+
+    /** Holt die naechste Trefferseite jeder Site mit "mehr" im Hintergrund. */
+    private void prefetchHits(List<SiteHit> hits) {
+        ExecutorService pp = Executors.newFixedThreadPool(6);
+        for (final SiteHit h : hits) {
+            if (h.nextUrl == null) continue;
+            pp.execute(() -> {
+                h.fetching = true;
+                try {
+                    SiteScraper.Result r = SiteScraper.scrape(h.nextUrl, pm);
+                    if (r != null && r.ok && !r.videos.isEmpty()) h.next = r;
+                } catch (Exception ignored) {}
+                h.fetching = false;
+            });
+        }
+        pp.shutdown();
+    }
+
+    /** "mehr laden": erst Rest der Seite 1, dann die vorgegelaedene Seite. */
+    private void expandHit(SiteHit h) {
+        if (!h.pending.isEmpty()) {
+            int n = Math.min(12, h.pending.size());
+            for (int i = 0; i < n; i++) {
+                addVidCell(h.rowView, h.pending.remove(0), h,
+                        (int) getResources().getDisplayMetrics().density);
+            }
+        } else if (h.next != null) {
+            SiteScraper.Result r = h.next;
+            h.next = null;
+            h.vids.addAll(r.videos);
+            h.pending.addAll(r.videos);
+            h.nextUrl = r.nextUrl;
+            h.more = r.nextUrl != null;
+            h.count += r.videos.size();
+            prefetchHit(h);
+            expandHit(h);
+            return;
+        } else if (h.nextUrl != null && !h.fetching) {
+            h.fetching = true;
+            updateMoreBtn(h);
+            final String url = h.nextUrl;
+            new Thread(() -> {
+                SiteScraper.Result r = null;
+                try { r = SiteScraper.scrape(url, pm); } catch (Exception ignored) {}
+                final SiteScraper.Result fr = r;
+                ui.post(() -> {
+                    h.fetching = false;
+                    if (fr != null && fr.ok && !fr.videos.isEmpty()) {
+                        h.vids.addAll(fr.videos);
+                        h.pending.addAll(fr.videos);
+                        h.nextUrl = fr.nextUrl;
+                        h.more = fr.nextUrl != null;
+                        h.count += fr.videos.size();
+                        prefetchHit(h);
+                    } else {
+                        h.nextUrl = null;
+                        h.more = false;
+                    }
+                    updateMoreBtn(h);
+                    expandHit(h);
+                });
+            }, "gs-more").start();
+            return;
+        }
+        if (h.headView != null)
+            h.headView.setText(h.site.title + "  -  " + h.count + (h.more ? "+" : "") + " Treffer");
+        updateMoreBtn(h);
+    }
+
+    /** Lookahead=1: naechste Seite nachladen, waehrend der User schaut. */
+    private void prefetchHit(SiteHit h) {
+        if (h.nextUrl == null || h.next != null || h.fetching) return;
+        h.fetching = true;
+        final String url = h.nextUrl;
+        new Thread(() -> {
+            SiteScraper.Result r = null;
+            try { r = SiteScraper.scrape(url, pm); } catch (Exception ignored) {}
+            if (r != null && r.ok && !r.videos.isEmpty()) h.next = r;
+            h.fetching = false;
+            ui.post(() -> updateMoreBtn(h));
+        }, "gs-pf").start();
+    }
+
+    private void addVidCell(LinearLayout row, SiteScraper.Video v, SiteHit h, int dens) {
+        LinearLayout cell = new LinearLayout(this);
                 cell.setOrientation(LinearLayout.VERTICAL);
                 cell.setPadding(6 * dens, 0, 6 * dens, 0);
 
@@ -338,10 +465,6 @@ public class GlobalSearchActivity extends Activity {
                 cell.setOnFocusChangeListener((vw, has) ->
                         vw.setBackgroundColor(has ? Color.argb(130, 80, 80, 110) : Color.TRANSPARENT));
                 row.addView(cell);
-            }
-            hsv.addView(row);
-            results.addView(hsv);
-        }
     }
 
     // ---------- Thumbnails ----------
