@@ -891,6 +891,18 @@ public class SiteActivity extends Activity {
         Intent i = new Intent(this, PlayerActivity.class);
         i.putExtra("url", url);
         i.putExtra("title", title == null ? "" : title);
+        // Playlist: Geschwister-Videos mitgeben (max. 100) - Player
+        // kann dann per Playlist-Button/Auto-Next weiterschalten
+        if (!videos.isEmpty()) {
+            int n = Math.min(videos.size(), 100);
+            String[] pu = new String[n], pt = new String[n];
+            for (int k = 0; k < n; k++) {
+                pu[k] = videos.get(k).pageUrl;
+                pt[k] = videos.get(k).title;
+            }
+            i.putExtra("pl_urls", pu);
+            i.putExtra("pl_titles", pt);
+        }
         startActivity(i);
     }
 

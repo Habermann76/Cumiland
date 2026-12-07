@@ -69,6 +69,13 @@ public class StreamResolver {
         String direct = bestOf(collectMedia(html));
         if (direct != null) return direct;
 
+        // Search69-Mirror (hornyhill.st): jwplayer-Seite ohne eigene
+        // Quellen -> Stream-API serverseitig aufloesen lassen
+        if (isSearch69Mirror(pageUrl)) {
+            List<String> s69 = Search69Api.streams(pageUrl, pm);
+            if (!s69.isEmpty()) return s69.get(0);
+        }
+
         // 2) Player-iFrames (External Hosts bevorzugt)
         Result r = collect(pageUrl, html);
         int tried = 0;
@@ -139,6 +146,20 @@ public class StreamResolver {
                 List<String> merged = new ArrayList<>(ep);
                 for (String u : r.streams)
                     if (!u.contains("gvideo.eporner.com") && !merged.contains(u)) merged.add(u);
+                r.streams.clear();
+                r.streams.addAll(merged);
+            }
+        }
+        // Search69: hornyhill.st-Mirrors immer, andere /video/<id>-
+        // Seiten nur wenn sonst nichts gefunden (spare API-Aufruf)
+        boolean s69 = isSearch69Mirror(pageUrl)
+                || (r.streams.isEmpty() && r.embeds.isEmpty()
+                    && pageUrl.matches("(?i)https?://[^/]+/video/\\d+.*"));
+        if (s69) {
+            List<String> sv = Search69Api.streams(pageUrl, pm);
+            if (!sv.isEmpty()) {
+                List<String> merged = new ArrayList<>(sv);
+                for (String u : r.streams) if (!merged.contains(u)) merged.add(u);
                 r.streams.clear();
                 r.streams.addAll(merged);
             }
@@ -232,6 +253,12 @@ public class StreamResolver {
         // das videoplayback als einzige "source" liefert)
         if (path.matches("(?i).*/[^/]*(error[-_ ]?(video|file|media|stream)|404|missing|placeholder|not[-_ ]?available|blank)[^/]*\\.(mp4|webm|m3u8)$")) return false;
         return true;
+    }
+
+    private static boolean isSearch69Mirror(String u) {
+        try {
+            return new java.net.URL(u).getHost().toLowerCase().endsWith("hornyhill.st");
+        } catch (Exception e) { return false; }
     }
 
     private static boolean isEporner(String u) {

@@ -21,6 +21,9 @@ import android.widget.SeekBar;
 import android.widget.TextView;
 import android.widget.Toast;
 
+import java.io.File;
+import java.io.FileOutputStream;
+import java.io.InputStream;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -61,6 +64,9 @@ public class PlayerActivity extends Activity implements Player.Listener {
     private Runnable hideCtl;
     private int depth; // Embed-Rekursion (Player-in-Player) begrenzen
     private StreamResolver.Result lastResult; // fuer "Videoquelle"-Button
+    private List<String> plUrls, plTitles;    // Playlist aus der Site-Liste
+    private int plIdx = -1;
+    private TextView likeBtn;
 
     private static final String[] PREF_PLAYERS = {
             "org.videolan.vlc",
@@ -75,6 +81,17 @@ public class PlayerActivity extends Activity implements Player.Listener {
         pageUrl = getIntent().getStringExtra("url");
         title = getIntent().getStringExtra("title");
         if (pageUrl == null) { finish(); return; }
+        // Playlist: Geschwister-Videos aus der Site-Liste (optional)
+        String[] pu = getIntent().getStringArrayExtra("pl_urls");
+        String[] pt = getIntent().getStringArrayExtra("pl_titles");
+        if (pu != null && pu.length > 0) {
+            plUrls = new ArrayList<>(); plTitles = new ArrayList<>();
+            for (int i = 0; i < pu.length; i++) {
+                plUrls.add(pu[i]);
+                plTitles.add(pt != null && i < pt.length ? pt[i] : "");
+            }
+            plIdx = plUrls.indexOf(pageUrl);
+        }
         pm = ProxyManager.get(this);
         if (title != null) setTitle(title);
         buildUi();
@@ -161,6 +178,25 @@ public class PlayerActivity extends Activity implements Player.Listener {
             ch.setLayoutParams(lp);
         }
         controller.addView(btnRow);
+
+        // Zeile 3: Aktionen - Like, Teilen, Playlist, Download
+        LinearLayout actRow = new LinearLayout(this);
+        actRow.setOrientation(LinearLayout.HORIZONTAL);
+        actRow.setGravity(Gravity.CENTER);
+        likeBtn = symBtn("\u2661", this::toggleLike);   // ♡
+        updateLikeBtn();
+        actRow.addView(likeBtn);
+        actRow.addView(symBtn("\u21EA", this::shareVideo));   // ⇪ Teilen
+        actRow.addView(symBtn("\u2637", this::showPlaylist));  // ☷ Playlist
+        actRow.addView(symBtn("\u2B07", this::downloadStream)); // ⬇ Download
+        for (int i = 0; i < actRow.getChildCount(); i++) {
+            View ch = actRow.getChildAt(i);
+            LinearLayout.LayoutParams lp = new LinearLayout.LayoutParams(bw,
+                    (int) (52 * getResources().getDisplayMetrics().density));
+            lp.setMargins(6, 0, 6, 0);
+            ch.setLayoutParams(lp);
+        }
+        controller.addView(actRow);
 
         FrameLayout.LayoutParams cup = new FrameLayout.LayoutParams(
                 ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.WRAP_CONTENT, Gravity.BOTTOM);
@@ -550,6 +586,122 @@ public class PlayerActivity extends Activity implements Player.Listener {
         }
     }
 
+    // ---- Zeile 3: Like / Share / Playlist / Download ----
+
+    private void toggleLike() {
+        if (pageUrl == null) return;
+        UserStore.toggleFavVideo(this, new UserStore.FavVideo(
+                title == null || title.isEmpty() ? pageUrl : title, pageUrl, ""));
+        updateLikeBtn();
+        Toast.makeText(this, UserStore.isFavVideo(this, pageUrl)
+                ? "Zu Favoriten hinzugefuegt" : "Favorit entfernt", Toast.LENGTH_SHORT).show();
+    }
+
+    private void updateLikeBtn() {
+        if (likeBtn != null)
+            likeBtn.setText(UserStore.isFavVideo(this, pageUrl) ? "♥" : "♡");
+    }
+
+    private void shareVideo() {
+        try {
+            Intent i = new Intent(Intent.ACTION_SEND);
+            i.setType("text/plain");
+            i.putExtra(Intent.EXTRA_SUBJECT, title == null ? "" : title);
+            i.putExtra(Intent.EXTRA_TEXT,
+                    (title == null || title.isEmpty() ? "" : title + "\n") + pageUrl);
+            startActivity(Intent.createChooser(i, "Video teilen"));
+        } catch (Exception e) {
+            Toast.makeText(this, "Teilen nicht moeglich", Toast.LENGTH_SHORT).show();
+        }
+    }
+
+    /** Playlist-Dialog: alle Videos der geöffneten Site-Liste. */
+    private void showPlaylist() {
+        if (plUrls == null || plUrls.isEmpty()) {
+            Toast.makeText(this, "Keine Liste geoefnet - Playlist leer", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final CharSequence[] items = new CharSequence[plUrls.size()];
+        for (int i = 0; i < plUrls.size(); i++) {
+            String t = plTitles.get(i);
+            items[i] = (i == plIdx ? "▶ " : "   ") + (t.isEmpty() ? plUrls.get(i) : t);
+        }
+        new AlertDialog.Builder(this)
+                .setTitle("Playlist (" + plUrls.size() + ")")
+                .setItems(items, (d, w) -> playPlaylist(w))
+                .show();
+    }
+
+    private void playPlaylist(int idx) {
+        if (plUrls == null || idx < 0 || idx >= plUrls.size() || idx == plIdx) return;
+        plIdx = idx;
+        pageUrl = plUrls.get(idx);
+        title = plTitles.get(idx);
+        setTitle(title);
+        streamUrl = null;
+        retriedHls = false;
+        lastResult = null;
+        fellBack = false;
+        if (player != null) { player.release(); player = null; }
+        loading.setVisibility(View.VISIBLE);
+        status.setText("Video wird vorbereitet ...");
+        resolveAndPlay();
+    }
+
+    /** Direkten Stream herunterladen (gleiches Header-Set wie der Player). */
+    private void downloadStream() {
+        if (streamUrl == null) {
+            Toast.makeText(this, "Kein Stream geladen", Toast.LENGTH_SHORT).show();
+            return;
+        }
+        final String url = streamUrl;
+        String low = url.toLowerCase();
+        if (low.contains(".m3u8")) {
+            Toast.makeText(this, "HLS-Streams koennen nicht direkt gespeichert werden",
+                    Toast.LENGTH_LONG).show();
+            return;
+        }
+        Toast.makeText(this, "Download laeuft ...", Toast.LENGTH_SHORT).show();
+        final String base = (title == null || title.isEmpty()) ? "video" : title;
+        new Thread(() -> {
+            try {
+                java.net.HttpURLConnection c =
+                        (java.net.HttpURLConnection) new java.net.URL(url).openConnection();
+                c.setConnectTimeout(15000);
+                c.setReadTimeout(60000);
+                c.setRequestProperty("User-Agent",
+                        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
+                                + "(KHTML, like Gecko) Chrome/120.0.0.0 Safari/537.36");
+                try {
+                    java.net.URL b = new java.net.URL(pageUrl);
+                    c.setRequestProperty("Referer", b.getProtocol() + "://" + b.getHost() + "/");
+                } catch (Exception ignored) {}
+                int code = c.getResponseCode();
+                if (code >= 400) throw new Exception("HTTP " + code);
+                String ext = low.contains(".webm") ? ".webm" : ".mp4";
+                File dir = new File(getExternalFilesDir(android.os.Environment.DIRECTORY_MOVIES),
+                        "Cumiland");
+                dir.mkdirs();
+                String name = base.replaceAll("[^\\w.-]", "_");
+                if (name.length() > 80) name = name.substring(0, 80);
+                File out = new File(dir, name + ext);
+                for (int i = 1; out.exists(); i++) out = new File(dir, name + " (" + i + ")" + ext);
+                InputStream in = c.getInputStream();
+                FileOutputStream fos = new FileOutputStream(out);
+                byte[] buf = new byte[65536];
+                int n; long total = 0;
+                while ((n = in.read(buf)) > 0) { fos.write(buf, 0, n); total += n; }
+                fos.close(); in.close(); c.disconnect();
+                final String msg = "Gespeichert: " + out.getName()
+                        + " (" + (total / 1048576) + " MB) in Android/media/com.cumiland/Movies/Cumiland";
+                ui.post(() -> Toast.makeText(this, msg, Toast.LENGTH_LONG).show());
+            } catch (Exception e) {
+                ui.post(() -> Toast.makeText(this, "Download fehlgeschlagen: " + e.getMessage(),
+                        Toast.LENGTH_LONG).show());
+            }
+        }, "stream-dl").start();
+    }
+
     private void fallback(String why) {
         if (fellBack) return;
         fellBack = true;
@@ -563,7 +715,14 @@ public class PlayerActivity extends Activity implements Player.Listener {
 
     // ---- Player.Listener ----
     @Override public void onPlaybackStateChanged(int state) {
-        if (state == Player.STATE_ENDED) { finish(); return; }
+        if (state == Player.STATE_ENDED) {
+            // Playlist: automatisch weiter zum naechsten Video
+            if (plUrls != null && plIdx >= 0 && plIdx + 1 < plUrls.size()) {
+                playPlaylist(plIdx + 1);
+                return;
+            }
+            finish(); return;
+        }
         if (state == Player.STATE_READY) {
             loading.setVisibility(View.GONE);
             showController(); // Steuerung beim Start zeigen, dann Auto-Hide

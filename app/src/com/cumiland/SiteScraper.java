@@ -73,6 +73,19 @@ public class SiteScraper {
     private static final int MAX_VIDEOS = 80;
 
     public static Result scrape(String pageUrl, ProxyManager pm) {
+        // Search69-API-Site: kein HTML-Scraping, sondern JSON-API.
+        // ?sq=<begriff> = Suche, ?s69site=<domain> = Quell-Site-Index,
+        // sonst der /sites-Ueberblick (alle Quellen als Kategorien).
+        if (Search69Api.isSearch69Site(pageUrl)) {
+            String sq = Search69Api.param(pageUrl, "sq");
+            String s69site = Search69Api.param(pageUrl, "s69site");
+            Result r;
+            if (sq != null && !sq.isEmpty()) r = Search69Api.search(sq, pm);
+            else if (s69site != null && !s69site.isEmpty()) r = Search69Api.siteVideos(s69site, pm);
+            else r = Search69Api.index(pm);
+            r.finalUrl = pageUrl;
+            return r;
+        }
         Result r = new Result();
         r.finalUrl = pageUrl;
         String html;
@@ -269,6 +282,11 @@ public class SiteScraper {
      * Gibt das erste Result mit Treffern zurueck.
      */
     public static Result search(String siteUrl, String term, String template, ProxyManager pm) {
+        if (Search69Api.isSearch69Site(siteUrl)) {
+            Result r = Search69Api.search(term, pm);
+            r.finalUrl = siteUrl;
+            return r;
+        }
         List<String> candidates = new ArrayList<>();
         if (template != null && template.contains("{q}")) {
             candidates.add(template.replace("{q}", enc(term)));
@@ -292,6 +310,11 @@ public class SiteScraper {
      * plus nur der erste Fallback - hoechstens 2 Requests pro Site.
      */
     public static Result quickSearch(String siteUrl, String term, String template, ProxyManager pm) {
+        if (Search69Api.isSearch69Site(siteUrl)) {
+            Result r = Search69Api.search(term, pm);
+            r.finalUrl = siteUrl;
+            return r;
+        }
         List<String> candidates = new ArrayList<>();
         if (template != null && template.contains("{q}")) {
             candidates.add(template.replace("{q}", enc(term)));
@@ -309,6 +332,8 @@ public class SiteScraper {
 
     /** Nur die URL bauen (Template oder erster Fallback) - fuer History. */
     public static String searchUrl(String siteUrl, String term, String template) {
+        if (Search69Api.isSearch69Site(siteUrl))
+            return siteUrl + (siteUrl.contains("?") ? "&" : "?") + "sq=" + enc(term);
         if (template != null && template.contains("{q}"))
             return template.replace("{q}", enc(term));
         List<String> f = fallbackSearchUrls(siteUrl, term);
@@ -320,6 +345,7 @@ public class SiteScraper {
      * (/categories, /cat, ...) bis eine Seite mit Kategorie-Links kommt.
      */
     public static Result categoryIndex(String siteUrl, ProxyManager pm) {
+        if (Search69Api.isSearch69Site(siteUrl)) return scrape(siteUrl, pm);
         String b = siteUrl.endsWith("/") ? siteUrl.substring(0, siteUrl.length() - 1) : siteUrl;
         String[] candidates = {
                 b + "/categories/", b + "/categories", b + "/cat/", b + "/categories.html",
