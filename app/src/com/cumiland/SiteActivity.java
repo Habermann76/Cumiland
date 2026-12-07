@@ -54,6 +54,7 @@ public class SiteActivity extends Activity {
     private static final int C_FOCUS_LINE = Color.argb(180, 200, 200, 220);
     private static final int C_TEXT = Color.rgb(235, 235, 240);
     private static final int C_DIM = Color.rgb(150, 150, 160);
+    private static final int C_ACCENT = Color.rgb(255, 105, 180);
 
     private static final ExecutorService IMG_POOL = Executors.newFixedThreadPool(6);
     private static final LruCache<String, Bitmap> MEM_CACHE = new LruCache<String, Bitmap>(32 * 1024 * 1024) {
@@ -855,6 +856,10 @@ public class SiteActivity extends Activity {
         et.setHint("Suchbegriff (wird global gespeichert)");
         et.setSingleLine(true);
         et.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 20);
+        // Explizite Farben: das Dialog-Theme liefert auf dem Bravia
+        // dunkle Schrift auf dunklem Grund (unsichtbar!)
+        et.setTextColor(C_TEXT);
+        et.setHintTextColor(C_DIM);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         et.setPadding(pad, pad, pad, pad);
 
@@ -924,6 +929,16 @@ public class SiteActivity extends Activity {
                 .setNegativeButton("Abbrechen", null);
         dlg[0] = b.create();
         dlg[0].show();
+        // Titel/Message/Buttons ebenfalls einfärben (Theme ist auf
+        // dem TV dunkel-auf-dunkel)
+        android.widget.TextView dt = dlg[0].findViewById(android.R.id.title);
+        if (dt != null) dt.setTextColor(C_ACCENT);
+        android.widget.TextView dm = dlg[0].findViewById(android.R.id.message);
+        if (dm != null) dm.setTextColor(C_DIM);
+        android.widget.Button bp = dlg[0].getButton(android.app.AlertDialog.BUTTON_POSITIVE);
+        android.widget.Button bn = dlg[0].getButton(android.app.AlertDialog.BUTTON_NEGATIVE);
+        if (bp != null) bp.setTextColor(C_ACCENT);
+        if (bn != null) bn.setTextColor(C_DIM);
     }
 
     /** Liste auf den aktuellen Eingabetext filtern (live). */
@@ -951,6 +966,7 @@ public class SiteActivity extends Activity {
             if (v instanceof android.widget.TextView) {
                 android.widget.TextView tv = (android.widget.TextView) v;
                 tv.setTextSize(android.util.TypedValue.COMPLEX_UNIT_SP, 19);
+                tv.setTextColor(C_TEXT);
                 int p = (int) (14 * getContext().getResources()
                         .getDisplayMetrics().density);
                 tv.setPadding(p, p / 2, p, p / 2);

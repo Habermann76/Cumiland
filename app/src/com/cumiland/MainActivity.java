@@ -269,6 +269,8 @@ public class MainActivity extends Activity {
         et.setText(sitesUrl);
         et.setHint("https://.../sites.json (leer = Standardliste)");
         et.setSingleLine(true);
+        et.setTextColor(Color.WHITE);
+        et.setHintTextColor(Color.GRAY);
         int pad = (int) (16 * getResources().getDisplayMetrics().density);
         et.setPadding(pad, pad, pad, pad);
         new AlertDialog.Builder(this)
@@ -748,6 +750,8 @@ public class MainActivity extends Activity {
         et.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_PASSWORD);
         et.setHint("Router-Admin-Passwort (root)");
+        et.setTextColor(Color.WHITE);
+        et.setHintTextColor(Color.GRAY);
         new AlertDialog.Builder(this)
                 .setTitle("Opal-Passwort")
                 .setView(et)
@@ -764,6 +768,8 @@ public class MainActivity extends Activity {
         final android.widget.EditText et = new android.widget.EditText(this);
         et.setText(OpalManager.getHost(this));
         et.setHint("http://192.168.8.1");
+        et.setTextColor(Color.WHITE);
+        et.setHintTextColor(Color.GRAY);
         new AlertDialog.Builder(this)
                 .setTitle("Opal-Adresse")
                 .setView(et)
