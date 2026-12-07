@@ -68,6 +68,13 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
   größtenteils!), dann Land-Match; pro Kandidat via setzen +
   Toggle off/on, status==1 + Exit-Land-Check, bei Scheitern
   Original-Via restaurieren. Statuszeile markiert `[TCP]`.
+- `Search69Api` — Meta-Index 69search.com/api/v1 (324 Quellen, kein
+  Login). Index = Quellen als Kategorien (`?s69site=`), `?sq=` =
+  Suche, `/videos/stream` loest hornyhill.st-Mirrors zu signierten
+  CDN-URLs auf (IP-gebunden, auf dem Geraet). API langsam (15-45s)
+  -> eigene Timeouts statt fetchText. SiteActivity-Fallback:
+  Scraper + Web-Scrape scheitern -> Search69 (1x pro Site,
+  `s69Tried`), Label "[S69]".
 - `PlayerActivity` — ExoPlayer (Media3), Kodi-artige Steuerleiste Unten:
   Symbol-Row (⏪ ◀◀ ■ ▶▶ ⏩ ↗ ☰ ✕) + SeekBar + Zeit, erscheint bei jeder
   Taste (auto-aus ~4s), vertikale Fokus-Navigation ist MANUELL
@@ -78,7 +85,10 @@ Manueller Toolchain-Build (kein Gradle). Repo: Habermann76/Cumiland.
   Fallback-Kette: Fehler → sichtbarer Fehlertext + ↗-Button →
   externer Player → WebActivity. „Videoquelle waehlen"-Dialog bei
   mehreren Kandidaten (MP4/HLS/Player-Label mit Auflösung),
-  BACK bricht ab → WebView.
+  BACK bricht ab → WebView. Aktionszeile 3: Like (FavVideo),
+  Teilen, Playlist-Dialog + Auto-Next (`pl_urls`/`pl_titles`
+  Extras aus SiteActivity), Download nach
+  Android/media/com.cumiland/Movies/Cumiland.
 - `StreamResolver` — direkter mp4/m3u8-Extrakt + Player-iFrames,
   `resolveAll` liefert ALLE Kandidaten. `looksPlayable`-Filter:
   preview/teaser/thumbs/sprite-Pfade, `.mp4/`-als-Verzeichnis,

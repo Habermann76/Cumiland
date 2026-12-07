@@ -64,6 +64,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
     private Runnable hideCtl;
     private int depth; // Embed-Rekursion (Player-in-Player) begrenzen
     private StreamResolver.Result lastResult; // fuer "Videoquelle"-Button
+    private int streamTryIdx = -1; // Index der gerade laufenden Quelle
     private List<String> plUrls, plTitles;    // Playlist aus der Site-Liste
     private int plIdx = -1;
     private TextView likeBtn;
@@ -243,24 +244,52 @@ public class PlayerActivity extends Activity implements Player.Listener {
 
     private void onResolved(StreamResolver.Result r) {
         lastResult = r;
-        // Genau ein direkter Stream -> sofort abspielen
-        if (r.streams.size() == 1 && r.embeds.isEmpty()) {
-            play(r.streams.get(0));
+        streamTryIdx = -1;
+        // Direkte Streams vorhanden -> beste Quelle SOFORT abspielen
+        // (kein Chooser noetig; ☰ oeffnet die Liste jederzeit)
+        if (!r.streams.isEmpty()) {
+            playStream(0);
             return;
         }
         // Einziger Embed und keine direkten Streams -> still weiterloesen
-        if (r.streams.isEmpty() && r.embeds.size() == 1 && depth < 2) {
+        if (r.embeds.size() == 1 && depth < 2) {
             depth++;
             pageUrl = r.embeds.get(0);
             status.setText("Oeffne Player: " + hostOf(pageUrl));
             resolveAndPlay();
             return;
         }
-        if (!r.streams.isEmpty() || !r.embeds.isEmpty()) {
+        if (!r.embeds.isEmpty()) {
             showChooser(r);
             return;
         }
         fallback("Stream nicht gefunden");
+    }
+
+    /** Stream aus der Ergebnisliste abspielen (Index in r.streams). */
+    private void playStream(int idx) {
+        if (lastResult == null || idx < 0 || idx >= lastResult.streams.size()) return;
+        streamTryIdx = idx;
+        String u = lastResult.streams.get(idx);
+        String q = qualityOf(u);
+        Toast.makeText(this, "Quelle: " + (q.isEmpty() ? "MP4" : q)
+                + " · " + hostOf(u), Toast.LENGTH_SHORT).show();
+        play(u);
+    }
+
+    /** Nach IO-/Netzwerk-Fehler: naechste Quelle automatisch probieren. */
+    private boolean tryNextStream() {
+        if (lastResult == null) return false;
+        int next = streamTryIdx + 1;
+        while (next < lastResult.streams.size()) {
+            streamTryIdx = next;
+            String u = lastResult.streams.get(next);
+            loading.setVisibility(View.VISIBLE);
+            status.setText("naechste Quelle: " + hostOf(u) + " ...");
+            play(u);
+            return true;
+        }
+        return false;
     }
 
     /** Fernbedienungs-Waehler: direkte Streams + Player-Embeds + WebView. */
@@ -285,14 +314,13 @@ public class PlayerActivity extends Activity implements Player.Listener {
                 .setTitle("Videoquelle waehlen")
                 .setItems(items, (d, which) -> {
                     if (which == urls.size()) { fallback(null); return; }
-                    String u = urls.get(which);
                     if (isEmbed.get(which)) {
                         if (depth >= 2) { fallback(null); return; }
                         depth++;
-                        pageUrl = u;
+                        pageUrl = urls.get(which);
                         resolveAndPlay();
                     } else {
-                        play(u);
+                        playStream(which); // which < r.streams.size()
                     }
                 })
                 .setCancelable(true)
@@ -329,6 +357,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
 
     private void play(String url) {
         streamUrl = url;
+        retriedHls = false; // HLS-Retry gilt pro URL
         android.util.Log.i("Cumiland", "player stream=" + url);
         initPlayer(url);
     }
@@ -353,6 +382,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
     }
 
     private void initPlayer(String url) {
+        if (player != null) { player.release(); player = null; } // Auto-Next ohne Leak
         DefaultMediaSourceFactory msf = new DefaultMediaSourceFactory(httpDs());
         MediaItem.Builder mb = new MediaItem.Builder().setUri(url);
         String lower = url.toLowerCase();
@@ -753,9 +783,14 @@ public class PlayerActivity extends Activity implements Player.Listener {
                 || e.errorCode == PlaybackException.ERROR_CODE_IO_NETWORK_CONNECTION_TIMEOUT
                 || e.errorCode == PlaybackException.ERROR_CODE_IO_INVALID_HTTP_CONTENT_TYPE
                 || e.errorCode == PlaybackException.ERROR_CODE_TIMEOUT) {
+            // Erst naechste Quelle aus der Liste probieren (andere
+            // Aufloesung/ CDN), WebView erst wenn alle durch sind
+            if (tryNextStream()) return;
             fallback("Stream nicht erreichbar");
             return;
         }
+        // Letzte Chance: naechste Quelle probieren, bevor Fehler UI
+        if (tryNextStream()) return;
         // Kein automatisches Springen in externe Player - Fehler sichtbar
         // machen, User waehlt per EXT-Button oder OK-halten
         loading.setVisibility(View.VISIBLE);
@@ -765,6 +800,7 @@ public class PlayerActivity extends Activity implements Player.Listener {
     }
 
     private void initPlayerHls(String url) {
+        if (player != null) { player.release(); player = null; }
         DefaultMediaSourceFactory msf = new DefaultMediaSourceFactory(httpDs());
         MediaItem mb = new MediaItem.Builder().setUri(url).setMimeType(MimeTypes.APPLICATION_M3U8).build();
         player = newPlayer();

@@ -349,9 +349,51 @@ public class SiteActivity extends Activity {
         }
         // 2) Auto-Modus (Geo-Block -> Proxy/VPN)
         if (maybeAuto(r.error)) return;
+        // 3) Search69-API-Fallback (Meta-Index, direkte Streams)
+        if (trySearch69Fallback(label, pushHistory, historyUrl)) return;
         UserStore.noteScrapeResult(this, siteId, 0, 0, r.error);
         statusView.setText("Fehler: " + r.error);
         ui.postDelayed(() -> offerWebView(r.error), 600);
+    }
+
+    /** Domain der aktuellen Site ohne www. - Schluessel fuer die
+     *  Search69-API (/sites/videos?website=<domain>). */
+    private String siteKey() {
+        try {
+            String h = new java.net.URL(siteUrl).getHost().toLowerCase();
+            return h.startsWith("www.") ? h.substring(4) : h;
+        } catch (Exception e) { return siteUrl; }
+    }
+
+    /**
+     * Search69-API-Fallback: wenn Scraper UND Web-Scrape scheitern,
+     * liefert der Meta-Index (324 Quellen) Videos als hornyhill.st-
+     * Mirrors - die StreamResolver-Seite loest sie zu direkten
+     * CDN-URLs auf. Ein Versuch pro Site (API ist langsam);
+     * bei "Suche:"-Labels global suchen statt nur die Site.
+     */
+    private boolean trySearch69Fallback(String label, boolean pushHistory, String historyUrl) {
+        if (Search69Api.isSearch69Site(siteUrl) || !s69Tried.add(siteKey()))
+            return false;
+        final String term = label != null && label.startsWith("Suche: ")
+                ? label.substring(7).trim() : null;
+        statusView.setText("versuche Search69-API ...");
+        new Thread(() -> {
+            SiteScraper.Result r2 = term != null && !term.isEmpty()
+                    ? Search69Api.search(term, pm)
+                    : Search69Api.siteVideos(siteKey(), pm);
+            ui.post(() -> {
+                if (r2 != null && r2.ok && !r2.videos.isEmpty()) {
+                    r2.finalUrl = historyUrl;
+                    applyResult(r2, label + " [S69]", pushHistory, historyUrl);
+                } else {
+                    UserStore.noteScrapeResult(this, siteId, 0, 0, "search69 leer");
+                    statusView.setText("Fehler: Search69 lieferte nichts");
+                    ui.postDelayed(() -> offerWebView("Search69 ohne Ergebnis"), 600);
+                }
+            });
+        }, "search69").start();
+        return true;
     }
 
     /** Scrape-Ergebnis (HTML- oder WebView-Scrape) in die Ansicht uebernehmen. */
@@ -724,8 +766,9 @@ public class SiteActivity extends Activity {
                 }
             }
             // Web-Scrape hat nichts geliefert -> Auto-Modus (Geo),
-            // danach das WebView-Angebot
+            // Search69-Fallback, danach das WebView-Angebot
             if (wsError != null && maybeAuto(wsError)) return;
+            if (trySearch69Fallback(wsLabel, wsPush, wsHistUrl)) return;
             offerWebView("Web-Scrape ohne Ergebnis");
         } else if (requestCode == REQ_OVPN && ovpn != null) {
             ovpn.onPermissionResult();
@@ -820,6 +863,7 @@ public class SiteActivity extends Activity {
     private String wsUrl;
     private String wsError;
     private final java.util.Set<String> wsTried = new java.util.HashSet<>();
+    private final java.util.Set<String> s69Tried = new java.util.HashSet<>(); // Search69-Fallback: 1x pro Site
 
     private void startWebScrape(String url, String label, boolean pushHistory, String historyUrl) {
         wsLabel = label; wsPush = pushHistory; wsHistUrl = historyUrl; wsUrl = url;
